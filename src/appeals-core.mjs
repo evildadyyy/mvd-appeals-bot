@@ -173,7 +173,8 @@ export class AppealStore {
         'dirty INTEGER NOT NULL, data TEXT NOT NULL);' +
         'CREATE INDEX IF NOT EXISTS by_user ON tickets(guild,author,created);' +
         'CREATE INDEX IF NOT EXISTS queue ON tickets(guild,dirty,created);' +
-        'CREATE INDEX IF NOT EXISTS volume ON tickets(guild,created);',
+        'CREATE INDEX IF NOT EXISTS volume ON tickets(guild,created);' +
+        'CREATE TABLE IF NOT EXISTS intake_panel(guild TEXT PRIMARY KEY, channel TEXT NOT NULL, message TEXT NOT NULL);',
     );
     // После сбоя неизвестно, принял ли Discord ЛС. Не дублируем отправку.
     for (const row of this.db
@@ -188,10 +189,18 @@ export class AppealStore {
     const row = this.db.prepare('SELECT data FROM tickets WHERE id=?').get(id);
     return row && JSON.parse(row.data);
   }
-  mine(guild, user) {
+  panel(guild) {
+    return this.db.prepare('SELECT channel, message FROM intake_panel WHERE guild=?').get(guild);
+  }
+  savePanel(guild, channel, message) {
+    this.db.prepare('INSERT OR REPLACE INTO intake_panel VALUES (?,?,?)').run(guild, channel, message);
+  }
+  mine(guild, user, offset = 0) {
     return this.db
-      .prepare('SELECT data FROM tickets WHERE guild=? AND author=? ORDER BY created DESC LIMIT 5')
-      .all(guild, user)
+      .prepare(
+        'SELECT data FROM tickets WHERE guild=? AND author=? ORDER BY created DESC LIMIT 6 OFFSET ?',
+      )
+      .all(guild, user, offset)
       .map((row) => JSON.parse(row.data));
   }
   pending(guild) {
@@ -233,7 +242,7 @@ export class AppealStore {
         counts.latest === null || now - counts.latest >= 120_000,
         'Между обращениями нужно подождать две минуты.',
       );
-      ensure(counts.active < 3, 'У вас уже три незакрытых обращения. Проверьте /мои.');
+      ensure(counts.active < 3, 'У вас уже три незакрытых обращения. Проверьте раздел «Мои обращения».');
       ensure(
         this.db
           .prepare('SELECT count(*) AS n FROM tickets WHERE guild=? AND created>?')

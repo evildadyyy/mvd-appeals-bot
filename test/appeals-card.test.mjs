@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderAppealCard, fullRecord, intakeModal } from '../src/appeals-card.mjs';
-import { commands, validateConfig, checkChannel } from '../src/appeals-runtime.mjs';
+import { validateConfig, checkChannel } from '../src/appeals-runtime.mjs';
 import { PermissionFlagsBits as P, ChannelType } from 'discord.js';
 
 test('длинное обращение укладывается в лимит карточки, полностью доступно в файле', () => {
@@ -32,7 +32,7 @@ test('длинное обращение укладывается в лимит �
   assert.deepEqual(card.allowedMentions.parse, []);
   assert.deepEqual(
     items.at(-1).components.map((b) => b.label),
-    ['Принять в работу', 'Ответить', 'Закрыть'],
+    ['Взять на рассмотрение', 'Ответить', 'Закрыть'],
   );
   assert.ok(fullRecord(a).files[0].attachment.toString().includes(a.body));
 });
@@ -46,7 +46,6 @@ test('в форме пять полей, ID ввести нельзя, дока�
   );
   assert.equal(fields[3].required, true);
   assert.equal(fields[4].required, false);
-  assert.equal(commands.length, 3);
 });
 test('публичный канал, лишнее разрешение и роль everyone блокируются', () => {
   const cfg = {

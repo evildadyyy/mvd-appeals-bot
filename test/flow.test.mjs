@@ -21,6 +21,7 @@ const form = {
 function fixture(t) {
   const db = new AppealStore(':memory:');
   t.after(() => db.close());
+  db.savePanel(guildId, '100000000000000011', '100000000000000012');
   const records = { sent: [], dm: [], edits: [] };
   const cache = new Map([[guildId, { id: guildId, deny: new Set([P.ViewChannel]), allow: new Set() }]]);
   const channel = {
@@ -53,24 +54,21 @@ function fixture(t) {
   let request = 200000000000000000n;
   async function act(
     action,
-    { user = applicant, number, value, fields, staff = false, messageId, channelOverride } = {},
+    { user = applicant, value, fields, staff = false, messageId, channelOverride } = {},
   ) {
     const i = {
       user: { id: user },
       guildId,
-      channelId: channelOverride ?? channelId,
+      channelId: channelOverride ?? (staff || messageId === msg ? channelId : '100000000000000011'),
       applicationId: bot,
       id: String(request++),
       message: messageId ? { id: messageId } : null,
       memberPermissions: { has: () => false },
       member: { roles: { cache: new Set(staff ? [role] : []) } },
       customId: action,
-      commandName: action.slice(1),
-      options: { getString: () => number },
       values: [value],
       fields: { getTextInputValue: (k) => fields[k] },
-      isChatInputCommand: () => action.startsWith('/'),
-      isButton: () => /^(retry|take|reply|close):/.test(action),
+      isButton: () => /^(intake|mine|retry|take|reply|close):/.test(action),
       isModalSubmit: () => !!fields,
       isStringSelectMenu: () => !!value,
       reply: async (x) => {
@@ -95,7 +93,10 @@ function fixture(t) {
     return i.out;
   }
   async function open() {
-    const start = await act('/обращение');
+    const start = await act('intake:start', {
+      channelOverride: '100000000000000011',
+      messageId: '100000000000000012',
+    });
     const org = await act(start.components[0].components[0].custom_id, { value: 'crime' });
     return (await act(org.components[0].components[0].custom_id, { value: 'uvd' })).custom_id;
   }
@@ -123,10 +124,14 @@ test('анкета → исправление → карточка → сотр�
   assert.equal(records.dm.length, 1);
   assert.equal(records.dm[0].id, applicant);
   assert.equal(db.get(a.id).replies[0].delivery, 'failed');
-  assert.ok((await act('/мои', { number: a.id })).files[0].attachment.toString().includes('Ваш ответ'));
-  assert.equal((await act('/мои', { number: a.id, user: reviewer })).files, undefined);
-  assert.equal((await act('/дело', { number: a.id })).files, undefined);
-  assert.ok((await act('/дело', { ...staff, number: a.id })).files);
+  const list = await act('mine:0');
+  assert.equal(list.components[0].components[0].options[0].value, a.id);
+  assert.ok(
+    (await act('record:mine', { value: a.id })).files[0].attachment.toString().includes('Ваш ответ'),
+  );
+  assert.equal((await act('record:mine', { value: a.id, user: reviewer })).files, undefined);
+  assert.ok(records.sent[0].files.some((f) => f.name === a.id + '.txt'));
+  assert.equal((await act('intake:start', { messageId: msg })).components, undefined);
   await act('close:' + a.id, staff);
   assert.equal(db.get(a.id).status, 'closed');
 });

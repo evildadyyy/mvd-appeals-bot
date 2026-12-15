@@ -16,7 +16,7 @@ const colors = { new: 0xc4a35a, working: 0x6c95c4, answered: 0x5c9b83, closed: 0
 const icons = { new: '🟡', working: '🔵', answered: '🟢', closed: '⚪' };
 const delivery = {
   sent: 'Доставлен заявителю',
-  failed: 'ЛС не доставлено • ответ доступен в /мои',
+  failed: 'ЛС не доставлено • ответ доступен в разделе «Мои обращения»',
   pending: 'Отправляется',
   unknown: 'Доставка не подтверждена',
 };
@@ -33,18 +33,55 @@ const select = (custom_id, placeholder, options) =>
     options: [...options].map(([value, label]) => ({ value, label })),
   });
 
-export function startMenu(key) {
+export const panelButton = 'intake:start';
+export function panelContent() {
+  return {
+    flags: 32768 | 4096,
+    allowedMentions: noMentions,
+    components: [
+      {
+        type: 17,
+        accent_color: colors.new,
+        components: [
+          {
+            type: 12,
+            items: [
+              {
+                media: { url: 'attachment://mvd-header.png' },
+                description: 'Обращения в МВД • Кутузовский федеральный округ',
+              },
+            ],
+          },
+          text(
+            '## Электронная приёмная\nВыберите ведомство и заполните анкету. Подготовьте номер игрового паспорта и ссылки на доказательства.',
+          ),
+          text(
+            'Ответ придёт в личные сообщения Discord. Чтобы проверить статус, нажмите «Подать обращение», затем «Мои обращения».',
+          ),
+          divider(),
+          row(button(panelButton, 'Подать обращение', 1)),
+        ],
+      },
+    ],
+  };
+}
+export function startMenu(key, staffLink) {
   return {
     embeds: [
       {
         color: colors.new,
         title: 'МВД  •  Электронная приёмная',
-        footer: { text: 'Разработчик • evildadyyy  ·  541526660525064194' },
         description:
           '**1 из 3  ·  Тип обращения**\nВыберите подходящую категорию.\n\nПодготовьте номер игрового паспорта и ссылки на доказательства. Указывайте только игровые данные. Анкета видна только вам.',
       },
     ],
-    components: [select('category:' + key, 'Выберите тип обращения', CATEGORIES)],
+    components: [
+      select('category:' + key, 'Выберите тип обращения', CATEGORIES),
+      row(
+        button('mine:0', 'Мои обращения'),
+        ...(staffLink ? [{ type: 2, style: 5, label: 'Рассмотреть обращения', url: staffLink }] : []),
+      ),
+    ],
   };
 }
 export function organizationMenu(key, category) {
@@ -97,7 +134,7 @@ export const answerModal = (key, id) =>
     .setTitle('Ответ • ' + id)
     .setCustomId('answer:' + key)
     .addLabelComponents(
-      field('answer', 'Ответ заявителю', 'Ответ появится в /мои и будет отправлен в ЛС'),
+      field('answer', 'Ответ заявителю', 'Ответ сохранится в истории и будет отправлен в ЛС'),
     );
 
 export function renderAppealCard(a) {
@@ -141,17 +178,17 @@ export function renderAppealCard(a) {
       text('### Ответ сотрудника\n' + safe(reply.text, 450) + '\n-# ' + delivery[reply.delivery]),
     );
   parts.push(
-    divider(),
+    { type: 13, file: { url: 'attachment://' + a.id + '.txt' } },
     text(
       (a.assignee ? '-# Ответственный: <@' + a.assignee + '>\n' : '') +
         '-# № ' +
         a.id +
         '  •  <t:' +
         Math.floor(a.createdAt / 1000) +
-        ':f>\n-# Полный текст и категория — /дело',
+        ':f>',
     ),
     row(
-      button('take:' + a.id, 'Принять в работу', a.status === 'new' ? 1 : 2, a.status !== 'new'),
+      button('take:' + a.id, 'Взять на рассмотрение', a.status === 'new' ? 1 : 2, a.status !== 'new'),
       button(
         'reply:' + a.id,
         'Ответить',
@@ -177,16 +214,28 @@ export function responseEmbed(a) {
   };
 }
 
-export function history(tickets) {
+export function history(tickets, offset = 0) {
   if (!tickets.length)
-    return { content: 'У вас пока нет обращений. Подать первое можно через /обращение.' };
+    return { content: 'У вас пока нет обращений. Выберите категорию в меню приёмной.' };
+  const page = tickets.slice(0, 5);
+  const nav = [];
+  if (offset > 0) nav.push(button('mine:' + (offset - 5), 'Назад'));
+  if (tickets.length > 5) nav.push(button('mine:' + (offset + 5), 'Далее'));
   return {
+    components: [
+      select(
+        'record:mine',
+        'Открыть полное обращение',
+        page.map((a) => [a.id, a.id + ' · ' + ORGANIZATIONS.get(a.organization)]),
+      ),
+      ...(nav.length ? [row(...nav)] : []),
+    ],
     embeds: [
       {
         color: colors.new,
         title: 'Мои обращения',
-        description: 'Последние пять обращений. Для полного ответа введите /мои и номер.',
-        fields: tickets.map((a) => ({
+        description: 'Выберите номер обращения, чтобы получить анкету и все ответы.',
+        fields: page.map((a) => ({
           name: a.id + '  ·  ' + ORGANIZATIONS.get(a.organization),
           value:
             icons[a.status] +
