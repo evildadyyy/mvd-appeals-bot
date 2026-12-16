@@ -16,8 +16,11 @@ test('две публичные кнопки, служебный переход 
   assert.deepEqual(roles('other'), { admin: false, staff: false });
   assert.deepEqual(roles('minister'), { admin: true, staff: true });
   assert.deepEqual(roles('deputy'), { admin: false, staff: true });
-  assert.equal(startMenu('test').components[1].components.length, 1);
-  assert.equal(startMenu('test', true).components[1].components[1].label, 'Рассмотреть обращения');
+  assert.equal(startMenu('test').components[0].components.at(-1).components.length, 1);
+  assert.equal(
+    startMenu('test', true).components[0].components.at(-1).components[1].label,
+    'Рассмотреть обращения',
+  );
   assert.deepEqual(
     panelContent()
       .components[0].components.find((part) => part.type === 1)
@@ -27,7 +30,13 @@ test('две публичные кнопки, служебный переход 
 });
 test('в меню подачи нет счётчика шагов и подписи о времени сеанса', () => {
   for (const menu of [startMenu('test'), organizationMenu('test', 'crime')]) {
-    assert.equal(menu.embeds[0].author.name, 'Электронная приёмная');
+    assert.equal(menu.flags, 32768);
+    assert.equal(menu.components[0].type, 17);
+    assert.deepEqual(
+      menu.components[0].components.map((c) => c.type),
+      [10, 1, 14, 1],
+    );
+    assert.equal(menu.embeds, undefined);
     assert.doesNotMatch(JSON.stringify(menu), /Личное меню|15 минут|\d из 3/);
   }
 });

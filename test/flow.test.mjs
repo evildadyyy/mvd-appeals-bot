@@ -18,6 +18,8 @@ const form = {
   evidence: 'https://example.org/test',
   contact: '',
 };
+const rows = (menu) =>
+  menu.components[0].components.filter((c) => c.type === 1).map((c) => c.components);
 function fixture(t) {
   const db = new AppealStore(':memory:');
   t.after(() => db.close());
@@ -54,7 +56,7 @@ function fixture(t) {
   let request = 200000000000000000n;
   async function act(
     action,
-    { user = applicant, value, fields, staff = false, messageId, channelOverride } = {},
+    { user = applicant, value, fields, staff = false, messageId, channelOverride, fail } = {},
   ) {
     const i = {
       user: { id: user },
@@ -80,10 +82,12 @@ function fixture(t) {
       isModalSubmit: () => !!fields,
       isStringSelectMenu: () => !!value,
       reply: async (x) => {
-        assert.equal(x.flags, MessageFlags.Ephemeral);
+        assert.ok(x.flags & MessageFlags.Ephemeral);
+        if (fail) throw Error('Unexpected retry');
         i.out = x;
       },
       deferUpdate: async () => {
+        if (fail === 'defer') throw { code: 10062 };
         i.deferred = true;
       },
       deferReply: async (x) => {
@@ -97,6 +101,7 @@ function fixture(t) {
         i.out = x;
       },
       showModal: async (builder) => {
+        if (fail === 'modal') throw { code: 10062 };
         i.out = builder.toJSON();
       },
     };
@@ -108,8 +113,8 @@ function fixture(t) {
       channelOverride: '100000000000000011',
       messageId: '100000000000000012',
     });
-    const org = await act(start.components[0].components[0].custom_id, { value: 'crime' });
-    return (await act(org.components[0].components[0].custom_id)).custom_id;
+    const org = await act(rows(start)[0][0].custom_id, { value: 'crime' });
+    return (await act(rows(org)[0][0].custom_id)).custom_id;
   }
   return { db, act, open, records, service, cache };
 }
@@ -119,7 +124,7 @@ test('анкета → исправление → карточка → сотр�
   const modal = await open();
   const bad = await act(modal, { fields: { ...form, evidence: 'тест' } });
   const retry = await act(bad.components[0].components[0].custom_id);
-  assert.equal(retry.components[0].component.value, form.name);
+  assert.equal(retry.components[2].component.value, form.name);
   const result = await act(retry.custom_id, { fields: form });
   const [a] = db.mine(guildId, applicant);
   assert.equal(result.embeds[0].fields[0].value, a.id);
@@ -204,13 +209,13 @@ test('закрытие формы, смена категории и ведомс
   assert.notEqual(again.custom_id, first);
   assert.match((await act(first, { fields: form })).content, /устарела/);
   const menu = await act('back:' + key);
-  const org = await act(menu.components[0].components[0].custom_id, { value: 'thanks' });
+  const org = await act(rows(menu)[0][0].custom_id, { value: 'thanks' });
   assert.deepEqual(
-    org.components[0].components.map((b) => b.label),
+    rows(org)[0].map((b) => b.label),
     ['УВД по ЦАО', 'УГИБДД', 'ФСВНГ'],
   );
-  const modal = await act(org.components[0].components[1].custom_id);
-  assert.match(modal.components[2].component.placeholder, /поблагодарить/);
+  const modal = await act(rows(org)[0][1].custom_id);
+  assert.match(modal.components[0].component.placeholder, /поблагодарить/);
   assert.equal(db.mine(guildId, applicant).length, 0);
   const receipt = await act(modal.custom_id, { fields: form });
   const [a] = db.mine(guildId, applicant);
@@ -229,20 +234,20 @@ test('по запросу подставляются только собстве
   );
   const choose = async (user) => {
     const start = await act('intake:start', { messageId: '100000000000000012', user });
-    return act(start.components[0].components[0].custom_id, { value: 'crime', user });
+    return act(rows(start)[0][0].custom_id, { value: 'crime', user });
   };
   const other = await choose(reviewer);
   assert.ok(!JSON.stringify(other).includes('reuse:'));
   const org = await choose(applicant);
-  const toggle = org.components[1].components.find((b) => b.custom_id.startsWith('reuse:')).custom_id;
-  const action = org.components[0].components[0].custom_id;
+  const toggle = rows(org)[1].find((b) => b.custom_id.startsWith('reuse:')).custom_id;
+  const action = rows(org)[0][0].custom_id;
   assert.ok(!(await act(action)).components.some((x) => x.component.value));
   assert.equal((await act(toggle, { user: reviewer })).embeds, undefined);
   await act(toggle);
   const filled = await act(action);
   assert.deepEqual(
     filled.components.map((x) => x.component.value),
-    [form.name, form.passport, undefined, undefined, 'example'],
+    [undefined, undefined, form.name, form.passport, 'example'],
   );
   await act(toggle);
   assert.ok(!(await act(action)).components.some((x) => x.component.value));
@@ -311,6 +316,26 @@ test('история с общей панели видна только авто
     messageId: 'private',
     user: reviewer,
   });
-  assert.equal(menu.components[0].components[0].options.length, 8);
+  assert.equal(rows(menu)[0][0].options.length, 8);
   assert.equal(records.sent.length, 1);
+});
+
+test('истёкшее нажатие не меняет экран, подстановку или последнюю открытую анкету', async (t) => {
+  const { act, db } = fixture(t);
+  db.create(
+    { guildId, channelId, userId: applicant, request: '100000000000000111' },
+    { ...form, category: 'crime', organization: 'uvd' },
+    Date.now() - 180000,
+  );
+  const start = await act('intake:start', { messageId: '100000000000000012' });
+  const category = rows(start)[0][0].custom_id;
+  assert.equal(await act(category, { value: 'crime', fail: 'defer' }), undefined);
+  const org = await act(category, { value: 'crime' });
+  const [[first, second], [, toggle]] = rows(org);
+  assert.equal(await act(toggle.custom_id, { fail: 'defer' }), undefined);
+  const modal = await act(first.custom_id);
+  assert.ok(!modal.components.some((c) => c.component.value));
+  assert.equal(await act(second.custom_id, { fail: 'modal' }), undefined);
+  const receipt = await act(modal.custom_id, { fields: form });
+  assert.ok(receipt.embeds[0].author.name.includes('УВД по ЦАО'));
 });

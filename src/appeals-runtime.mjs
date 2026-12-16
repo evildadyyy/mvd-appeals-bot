@@ -139,6 +139,22 @@ export function createService(client, store, cfg) {
     };
   }
 
+  // Подтверждаем нажатие до чтения базы. Не переводим сеанс на другой
+  // экран, если Discord не принял обновление предыдущего.
+  async function updateIntake(i, session, build) {
+    ensure(!session.updating, 'Дождитесь обновления меню.');
+    session.updating = true;
+    try {
+      await i.deferUpdate();
+      const next = { ...session };
+      const menu = build(next);
+      await i.editReply(menu);
+      Object.assign(session, next);
+    } finally {
+      session.updating = false;
+    }
+  }
+
   async function process(i) {
     ensure(
       i.guildId === cfg.guildId && !i.user.bot && i.applicationId === client.user.id,
@@ -158,7 +174,7 @@ export function createService(client, store, cfg) {
       );
       const token = sessions.open(actor, { kind: 'intake', stage: 'category' });
       const menu = startMenu(token, access(i, cfg).staff, store.stats(i.guildId, i.user.id, false));
-      return personal ? i.update(menu) : i.reply({ ...eph, ...menu });
+      return i.reply({ ...menu, flags: menu.flags | MessageFlags.Ephemeral });
     }
 
     const filtering = i.isStringSelectMenu() && i.customId === 'filter:inbox';
@@ -233,44 +249,58 @@ export function createService(client, store, cfg) {
       return i.update(privateRecord(a, staff ? key : null, n));
     }
     if (i.isStringSelectMenu() && action === 'category') {
-      const s = sessions.read(key, actor, 'category');
+      const session = sessions.read(key, actor, 'category');
       ensure(i.values.length === 1 && CATEGORIES.has(i.values[0]), 'Выберите категорию.');
-      s.category = i.values[0];
-      s.stage = 'org';
-      s.previous = store.previousDetails(i.guildId, i.user.id);
-      return i.update(organizationMenu(key, s.category, !!s.previous, !!s.prefill));
+      return updateIntake(i, session, (s) => {
+        s.category = i.values[0];
+        s.stage = 'org';
+        s.previous = store.previousDetails(i.guildId, i.user.id);
+        return organizationMenu(key, s.category, !!s.previous, !!s.prefill);
+      });
     }
     if (i.isButton() && action === 'reuse') {
-      const s = sessions.read(key, actor, ['org', 'submit']);
-      ensure(s.previous, 'Нет предыдущего обращения.');
-      if (s.draft)
+      const session = sessions.read(key, actor, ['org', 'submit']);
+      ensure(session.previous, 'Нет предыдущего обращения.');
+      if (session.draft)
         throw new InputError('Используйте «Исправить анкету», чтобы сохранить уже введённые данные.');
-      s.prefill = s.prefill ? null : s.previous;
-      s.revision = (s.revision ?? 0) + 1;
-      return i.update(organizationMenu(key, s.category, true, !!s.prefill));
+      return updateIntake(i, session, (s) => {
+        s.prefill = s.prefill ? null : s.previous;
+        s.revision = (s.revision ?? 0) + 1;
+        return organizationMenu(key, s.category, true, !!s.prefill);
+      });
     }
     if (i.isButton() && action === 'back') {
-      const s = sessions.read(key, actor, ['org', 'submit']);
-      s.stage = 'category';
-      delete s.organization;
-      return i.update(startMenu(key, access(i, cfg).staff, store.stats(i.guildId, i.user.id, false)));
+      const session = sessions.read(key, actor, ['org', 'submit']);
+      return updateIntake(i, session, (s) => {
+        s.stage = 'category';
+        s.organization = null;
+        return startMenu(key, access(i, cfg).staff, store.stats(i.guildId, i.user.id, false));
+      });
     }
     if (i.isButton() && (action === 'org' || action === 'retry')) {
       const s = sessions.read(key, actor, ['org', 'submit']);
-      if (action === 'org') {
-        ensure(ORGANIZATIONS.has(option), 'Выберите ведомство.');
-        s.organization = option;
-      } else {
-        ensure(s.organization && s.draft, 'Откройте анкету через кнопку ведомства.');
+      ensure(!s.updating, 'Дождитесь обновления меню.');
+      if (action === 'org') ensure(ORGANIZATIONS.has(option), 'Выберите ведомство.');
+      else ensure(s.organization && s.draft, 'Откройте анкету через кнопку ведомства.');
+      const next = {
+        organization: action === 'org' ? option : s.organization,
+        stage: 'submit',
+        revision: (s.revision ?? 0) + 1,
+      };
+      s.updating = true;
+      try {
+        // Модальное окно должно быть первым ответом на нажатие.
+        await i.showModal(intakeModal(key, { ...s, ...next }));
+        Object.assign(s, next);
+      } finally {
+        s.updating = false;
       }
-      s.stage = 'submit';
-      s.revision = (s.revision ?? 0) + 1;
-      return i.showModal(intakeModal(key, s));
+      return;
     }
     if (i.isModalSubmit() && action === 'submit') {
       const s = sessions.read(key, actor, 'submit');
       ensure(
-        option === String(s.revision),
+        !s.updating && option === String(s.revision),
         'Эта анкета устарела. Используйте последнюю открытую форму.',
       );
       // Валидация и запись синхронны. Сеанс закрывается до первого сетевого запроса.
@@ -367,13 +397,20 @@ export function createService(client, store, cfg) {
     try {
       await process(i);
     } catch (err) {
+      if (err.code === 10062 || err.code === 40060) {
+        // Истёкшее или уже подтверждённое взаимодействие не принимают повторно.
+        logError('Discord • ' + i.customId.split(':')[0], err);
+        return;
+      }
       if (!(err instanceof InputError)) logError('Действие', err);
       const content =
         err instanceof InputError
           ? err.message
           : 'Не удалось завершить действие. Проверьте статус в разделе «Мои обращения».';
       try {
-        if (i.deferred) await i.editReply({ content });
+        if (i.deferred && i.message?.flags?.has(MessageFlags.IsComponentsV2))
+          await i.followUp({ ...eph, content });
+        else if (i.deferred) await i.editReply({ content });
         else if (!i.replied) await i.reply({ ...eph, content });
       } catch (e) {
         logError('Ответ Discord', e);

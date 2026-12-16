@@ -52,9 +52,9 @@ test('в форме пять полей, ID ввести нельзя, дока�
     .components.map((x) => x.component);
   assert.deepEqual(
     fields.map((f) => f.custom_id),
-    ['name', 'passport', 'body', 'evidence', 'contact'],
+    ['body', 'evidence', 'name', 'passport', 'contact'],
   );
-  assert.equal(fields[3].required, true);
+  assert.equal(fields[1].required, true);
   assert.equal(fields[4].required, false);
 });
 test('роль everyone и неверные ID каналов не допускаются', () => {
@@ -70,7 +70,8 @@ test('в каждой категории своя подсказка для вс
     for (const [organization, name] of ORGANIZATIONS) {
       const modal = intakeModal('key', { category, organization }).toJSON();
       assert.equal(modal.title, 'Обращение в ' + name);
-      const hint = modal.components[2].component.placeholder;
+      assert.equal(modal.components[0].label, CATEGORIES.get(category));
+      const hint = modal.components[0].component.placeholder;
       assert.ok(hint.length > 0 && hint.length <= 100);
       hints.add(hint);
     }
@@ -78,17 +79,23 @@ test('в каждой категории своя подсказка для вс
   assert.equal(hints.size, CATEGORIES.size);
 });
 
-test('публичная карточка показывает статус, номер, время и кнопку справа без данных анкеты', () => {
+test('публичная карточка показывает статус, номер, время и широкую кнопку снизу без данных анкеты', () => {
   for (const status of ['new', 'working', 'answered', 'closed']) {
     const a = { status, id: 'MVD-1234567890AB', createdAt: 200000, name: 'Тест', contact: 'скрыто' };
     const msg = renderAppealCard(a);
-    const section = msg.components[1].components[0];
-    assert.equal(section.type, 9);
+    const section = msg.components[1];
+    assert.deepEqual(
+      section.components.map((c) => c.type),
+      [10, 10, 14, 1],
+    );
     assert.ok(section.components[0].content.startsWith('### '));
     assert.ok(section.components[1].content.includes(a.id));
     assert.ok(section.components[1].content.includes('<t:200:f>'));
     assert.doesNotMatch(section.components[1].content, /[\r\n]/);
-    assert.equal(section.accessory.custom_id, 'review:' + a.id);
+    const [review] = section.components.at(-1).components;
+    assert.equal(review.custom_id, 'review:' + a.id);
+    assert.match(review.label, /Рассмотреть обращение/);
+    assert.ok(review.label.length <= 80);
     assert.doesNotMatch(JSON.stringify(msg), /Тест|скрыто/);
   }
 });

@@ -68,66 +68,44 @@ const hints = {
   suggestion: 'Что предлагаете изменить? Как это поможет?',
   other: 'Опишите ситуацию и укажите, какого результата вы ожидаете.',
 };
-export function startMenu(key, staff, counts) {
-  const open = counts ? counts.all - counts.closed : 0;
+const separator = () => ({ type: 14, divider: true, spacing: 1 });
+function intakeView(...components) {
   return {
-    embeds: [
-      {
-        color: colors.new,
-        author: { name: 'Электронная приёмная' },
-        title: 'С чем вы обращаетесь?',
-        description:
-          'Выберите категорию, затем ведомство.' +
-          (open ? '\nОткрытых обращений у вас сейчас — **' + open + '**.' : ''),
-      },
-    ],
-    components: [
-      select('category:' + key, 'Выбрать категорию', CATEGORIES),
-      row(
-        button('mine:0', open ? 'Мои обращения (' + open + ')' : 'Мои обращения'),
-        ...(staff ? [button('inbox:0', 'Рассмотреть обращения')] : []),
-      ),
-    ],
+    flags: 32768,
+    components: [{ type: 17, accent_color: colors.new, components }],
+    allowedMentions: noMentions,
   };
 }
+
+export function startMenu(key, staff, counts) {
+  const open = counts ? counts.all - counts.closed : 0;
+  return intakeView(
+    text('### Новое обращение'),
+    select('category:' + key, 'Выберите категорию', CATEGORIES),
+    separator(),
+    row(
+      button('mine:0', open ? 'Мои обращения (' + open + ')' : 'Мои обращения'),
+      ...(staff ? [button('inbox:0', 'Рассмотреть обращения')] : []),
+    ),
+  );
+}
+
 export function organizationMenu(key, category, canReuse = false, reuse = false) {
   const departments = [...ORGANIZATIONS].map(([id, label]) => button('org:' + key + ':' + id, label, 1));
   const controls = [button('back:' + key, 'Назад')];
   if (canReuse)
     controls.push(
-      button('reuse:' + key, reuse ? 'Убрать мои данные' : 'Подставить мои данные', reuse ? 3 : 2),
+      button('reuse:' + key, reuse ? 'Отключить автозаполнение' : 'Подставить мои данные', 2),
     );
-  return {
-    embeds: [
-      {
-        color: colors.new,
-        author: { name: 'Электронная приёмная' },
-        title: 'В какое ведомство направить обращение?',
-        description:
-          '**' +
-          CATEGORIES.get(category) +
-          '**\n' +
-          hints[category] +
-          '\n\nНажмите на название ведомства, чтобы открыть анкету.',
-        ...(canReuse
-          ? {
-              fields: [
-                {
-                  name: reuse ? 'Автозаполнение включено' : 'Повторная подача',
-                  value: reuse
-                    ? 'В анкете появятся имя, игровой паспорт и контакт из последнего обращения. Их можно изменить.'
-                    : 'Чтобы скопировать имя, игровой паспорт и контакт из последнего обращения, нажмите «Подставить мои данные» перед выбором ведомства.',
-                },
-              ],
-            }
-          : {}),
-        footer: {
-          text: 'Закрыли анкету? Нажмите на ведомство ещё раз. Неотправленный текст не сохраняется.',
-        },
-      },
-    ],
-    components: [row(...departments), row(...controls)],
-  };
+  return intakeView(
+    text('### ' + CATEGORIES.get(category) + '\nВыберите ведомство'),
+    row(...departments),
+    separator(),
+    ...(reuse
+      ? [text('-# В анкету подставим имя, игровой паспорт и контакт из прошлого обращения.')]
+      : []),
+    row(...controls),
+  );
 }
 export function receipt(a, posted) {
   return {
@@ -171,16 +149,21 @@ export function intakeModal(key, session) {
     .setCustomId('submit:' + key + ':' + (session.revision ?? 1))
     .setTitle('Обращение в ' + ORGANIZATIONS.get(session.organization))
     .addLabelComponents(
-      field('name', 'Имя и фамилия', 'Игровое имя и фамилия', v.name),
-      field('passport', 'Номер игрового паспорта', 'Например, 123-456', v.passport),
-      field('body', 'Описание обращения', hints[session.category] ?? hints.other, v.body),
+      field(
+        'body',
+        CATEGORIES.get(session.category) ?? 'Суть обращения',
+        hints[session.category] ?? hints.other,
+        v.body,
+      ),
       field(
         'evidence',
-        'Ссылки на доказательства',
-        'https://…  •  До 5 ссылок, каждая с новой строки',
+        'Доказательства',
+        'От 1 до 5 ссылок https://, каждую с новой строки',
         v.evidence,
       ),
-      field('contact', 'Контакт для связи (необязательно)', 'Ответ поступит в Discord', v.contact),
+      field('name', 'Игровое имя и фамилия', 'Например, Иван Петров', v.name),
+      field('passport', 'Номер игрового паспорта', 'Например, 123-456', v.passport),
+      field('contact', 'Дополнительный контакт', 'Необязательно. Ответ придёт в Discord', v.contact),
     );
 }
 export const retryRow = (key) => row(button('retry:' + key, 'Исправить анкету', 1));
@@ -191,6 +174,10 @@ export const answerModal = (key, id) =>
     .addLabelComponents(
       field('answer', 'Ответ заявителю', 'Ответ сохранится в истории и будет отправлен в ЛС'),
     );
+
+// У кнопок Discord нет параметра ширины. Сохраняем симметричные отступы внутри подписи.
+const padding = '\u2003'.repeat(6);
+const wideReviewLabel = '\u200b' + padding + 'Рассмотреть обращение' + padding + '\u200b';
 
 // Публичное сообщение формируется только из служебных данных.
 export function renderAppealCard(a, roles = [], notify = false) {
@@ -206,14 +193,10 @@ export function renderAppealCard(a, roles = [], notify = false) {
         type: 17,
         accent_color: colors[a.status],
         components: [
-          {
-            type: 9,
-            components: [
-              text('### ' + (a.status === 'new' ? 'Новое обращение' : STATUSES[a.status])),
-              text('**№ ' + a.id + '**　·　Подано <t:' + Math.floor(a.createdAt / 1000) + ':f>'),
-            ],
-            accessory: button('review:' + a.id, 'Рассмотреть', a.status === 'closed' ? 2 : 1),
-          },
+          text('### ' + (a.status === 'new' ? 'Новое обращение' : STATUSES[a.status])),
+          text('**№ ' + a.id + '**　·　Подано <t:' + Math.floor(a.createdAt / 1000) + ':f>'),
+          separator(),
+          row(button('review:' + a.id, wideReviewLabel, a.status === 'closed' ? 2 : 1)),
         ],
       },
     ],
