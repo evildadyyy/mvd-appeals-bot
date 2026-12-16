@@ -69,7 +69,7 @@ test('в каждой категории своя подсказка для вс
   for (const category of CATEGORIES.keys()) {
     for (const [organization, name] of ORGANIZATIONS) {
       const modal = intakeModal('key', { category, organization }).toJSON();
-      assert.ok(modal.title.includes(name));
+      assert.equal(modal.title, 'Обращение в ' + name);
       const hint = modal.components[2].component.placeholder;
       assert.ok(hint.length > 0 && hint.length <= 100);
       hints.add(hint);
@@ -87,6 +87,7 @@ test('публичная карточка показывает статус, н�
     assert.ok(section.components[0].content.startsWith('### '));
     assert.ok(section.components[1].content.includes(a.id));
     assert.ok(section.components[1].content.includes('<t:200:f>'));
+    assert.doesNotMatch(section.components[1].content, /[\r\n]/);
     assert.equal(section.accessory.custom_id, 'review:' + a.id);
     assert.doesNotMatch(JSON.stringify(msg), /Тест|скрыто/);
   }

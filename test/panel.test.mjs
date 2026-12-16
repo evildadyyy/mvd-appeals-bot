@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access } from '../src/appeals-runtime.mjs';
 import { syncPanel, watchPanel } from '../src/panel.mjs';
-import { panelContent, panelButton, startMenu } from '../src/appeals-card.mjs';
+import { panelContent, panelButton, startMenu, organizationMenu } from '../src/appeals-card.mjs';
 import { AppealStore } from '../src/appeals-core.mjs';
 
 test('две публичные кнопки, служебный переход только в меню руководства', () => {
@@ -24,6 +24,12 @@ test('две публичные кнопки, служебный переход 
       .components.map((b) => b.custom_id),
     [panelButton, 'mine:0'],
   );
+});
+test('в меню подачи нет счётчика шагов и подписи о времени сеанса', () => {
+  for (const menu of [startMenu('test'), organizationMenu('test', 'crime')]) {
+    assert.equal(menu.embeds[0].author.name, 'Электронная приёмная');
+    assert.doesNotMatch(JSON.stringify(menu), /Личное меню|15 минут|\d из 3/);
+  }
 });
 test('панель остаётся последней без дублей и удаляет только свои предыдущие копии', async (t) => {
   const store = new AppealStore(':memory:');

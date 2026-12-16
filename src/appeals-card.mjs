@@ -74,12 +74,11 @@ export function startMenu(key, staff, counts) {
     embeds: [
       {
         color: colors.new,
-        author: { name: 'Электронная приёмная    /    1 из 3' },
+        author: { name: 'Электронная приёмная' },
         title: 'С чем вы обращаетесь?',
         description:
           'Выберите категорию, затем ведомство.' +
           (open ? '\nОткрытых обращений у вас сейчас — **' + open + '**.' : ''),
-        footer: { text: 'Личное меню  •  Сеанс действует 15 минут' },
       },
     ],
     components: [
@@ -102,7 +101,7 @@ export function organizationMenu(key, category, canReuse = false, reuse = false)
     embeds: [
       {
         color: colors.new,
-        author: { name: 'Электронная приёмная    /    2 из 3' },
+        author: { name: 'Электронная приёмная' },
         title: 'В какое ведомство направить обращение?',
         description:
           '**' +
@@ -170,7 +169,7 @@ export function intakeModal(key, session) {
   const v = session.draft ?? session.prefill ?? {};
   return new ModalBuilder()
     .setCustomId('submit:' + key + ':' + (session.revision ?? 1))
-    .setTitle('3 из 3  ·  ' + ORGANIZATIONS.get(session.organization))
+    .setTitle('Обращение в ' + ORGANIZATIONS.get(session.organization))
     .addLabelComponents(
       field('name', 'Имя и фамилия', 'Игровое имя и фамилия', v.name),
       field('passport', 'Номер игрового паспорта', 'Например, 123-456', v.passport),
@@ -211,7 +210,7 @@ export function renderAppealCard(a, roles = [], notify = false) {
             type: 9,
             components: [
               text('### ' + (a.status === 'new' ? 'Новое обращение' : STATUSES[a.status])),
-              text('**№ ' + a.id + '**\n-# Подано <t:' + Math.floor(a.createdAt / 1000) + ':f>'),
+              text('**№ ' + a.id + '**　·　Подано <t:' + Math.floor(a.createdAt / 1000) + ':f>'),
             ],
             accessory: button('review:' + a.id, 'Рассмотреть', a.status === 'closed' ? 2 : 1),
           },
