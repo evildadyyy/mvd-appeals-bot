@@ -3,7 +3,6 @@ import { CATEGORIES, ORGANIZATIONS, STATUSES, LIMITS } from './appeals-core.mjs'
 
 export const noMentions = { parse: [], repliedUser: false };
 const text = (content) => ({ type: 10, content });
-const divider = () => ({ type: 14, divider: true, spacing: 2 });
 const button = (custom_id, label, style = 2, disabled = false) => ({
   type: 2,
   custom_id,
@@ -34,7 +33,6 @@ const select = (custom_id, placeholder, options) =>
   });
 
 export const panelButton = 'intake:start';
-const panelTitle = '## Электронная приёмная МВД';
 export function panelContent() {
   return {
     flags: 32768 | 4096,
@@ -49,20 +47,12 @@ export function panelContent() {
             items: [
               {
                 media: { url: 'attachment://mvd-header.png' },
-                description: 'МВД • Кутузовский федеральный округ',
+                description: 'Обращения в МВД • Кутузовский федеральный округ',
               },
             ],
           },
-          text(panelTitle + '\n**УВД по ЦАО**  ·  **УГИБДД**  ·  **ФСВНГ**'),
-          divider(),
-          text(
-            '**Перед подачей**\nПодготовьте номер игрового паспорта и от 1 до 5 HTTPS-ссылок на доказательства.',
-          ),
-          text(
-            '**Ответ и статус**\nОтвет придёт в личные сообщения. Нажмите кнопку ниже и выберите «Мои обращения», чтобы проверить статус.',
-          ),
-          text('-# Анкета доступна только вам и руководству МВД.'),
-          row({ ...button(panelButton, 'Подать обращение', 1), emoji: { name: '✉️' } }),
+          row(button(panelButton, 'Подать обращение', 1), button('mine:0', 'Мои обращения')),
+          text('-# Анкету и ответы видите только вы и руководство МВД.'),
         ],
       },
     ],
@@ -217,52 +207,64 @@ export function renderAppealCard(a, roles = [], notify = false) {
         type: 17,
         accent_color: colors[a.status],
         components: [
-          text(
-            '### Обращение № ' +
-              a.id +
-              '\n' +
-              icons[a.status] +
-              ' **' +
-              STATUSES[a.status] +
-              '**  ·  <t:' +
-              Math.floor(a.createdAt / 1000) +
-              ':f>',
-          ),
-          row(button('review:' + a.id, 'Рассмотреть', a.status === 'closed' ? 2 : 1)),
+          {
+            type: 9,
+            components: [
+              text('### ' + (a.status === 'new' ? 'Новое обращение' : STATUSES[a.status])),
+              text('**№ ' + a.id + '**\n-# Подано <t:' + Math.floor(a.createdAt / 1000) + ':f>'),
+            ],
+            accessory: button('review:' + a.id, 'Рассмотреть', a.status === 'closed' ? 2 : 1),
+          },
         ],
       },
     ],
   };
 }
 
-// Участник видит анкету и ответы в личном сообщении интерфейса Discord.
-// Цитирование сохраняет длинный текст без активных упоминаний и маскированных ссылок.
-const quoted = (value) => '\x60\x60\x60\n' + value.replaceAll('\x60', 'ˋ') + '\n\x60\x60\x60';
+// Показываем обычные абзацы. Для предельно длинного текста с разметкой
+// блок кода позволяет уложиться в лимит Discord без обрезки.
+function paragraph(value) {
+  const body = safe(value, Infinity).replace(/^(\s*)([-+] |\d+\. )/gm, '$1\\$2');
+  if (body.length <= 3560) return body;
+  return '\x60\x60\x60\n' + value.replaceAll('\x60', 'ˋ') + '\n\x60\x60\x60';
+}
+
+function evidenceLinks(value) {
+  const links = value.split('\n');
+  const compact = links
+    .map((url, i) => {
+      const host = new URL(url).hostname;
+      // Не позволяем адресу выйти за границы ссылки или подменить подпись.
+      if (!/^[a-z0-9.-]+$/i.test(host) || /[()\[\]\x60|]/.test(url)) return '<' + url + '>';
+      return '[' + (i + 1) + ' · ' + host + '](' + url + ')';
+    })
+    .join('\n');
+  if (compact.length <= 1024) return compact;
+  return links.map((url) => '<' + url + '>').join('\n');
+}
+
 export function privateRecord(a, token = null, page = 0) {
   const reply = page ? a.replies[page - 1] : null;
   const embed = {
     color: colors[a.status],
-    title: ORGANIZATIONS.get(a.organization) + '  •  ' + a.id,
-    author: { name: icons[a.status] + ' ' + STATUSES[a.status] },
-    description: reply
-      ? '**Ответ ' + page + ' из ' + a.replies.length + '**\n' + quoted(reply.text)
-      : '**' + CATEGORIES.get(a.category) + '**\n' + quoted(a.body),
+    author: { name: ORGANIZATIONS.get(a.organization) + '   •   ' + STATUSES[a.status] },
+    title: reply ? 'Ответ ' + page + ' из ' + a.replies.length : CATEGORIES.get(a.category),
+    description: paragraph(reply ? reply.text : a.body),
     fields: reply
       ? []
       : [
-          { name: 'Заявитель', value: safe(a.name, 200) + '\n<@' + a.userId + '>', inline: true },
-          { name: 'Игровой паспорт', value: safe(a.passport, 80), inline: true },
-          { name: 'Контакт', value: safe(a.contact || '—', 300), inline: true },
           {
-            name: 'Доказательства',
-            value: a.evidence
-              .split('\n')
-              .map((link) => '<' + link + '>')
-              .join('\n'),
+            name: 'Заявитель',
+            value: [
+              safe(a.name, 200) + '  ·  <@' + a.userId + '>',
+              '**Игровой паспорт**  ' + safe(a.passport, 80),
+              '**Контакт**  ' + safe(a.contact || 'Не указан', 300),
+            ].join('\n'),
           },
+          { name: 'Доказательства', value: evidenceLinks(a.evidence) },
         ],
     timestamp: new Date(reply?.at ?? a.createdAt).toISOString(),
-    footer: { text: reply ? 'Ответ сотрудника' : 'Зарегистрировано' },
+    footer: { text: '№ ' + a.id },
   };
   if (token && a.assignee) embed.fields.push({ name: 'Ответственный', value: '<@' + a.assignee + '>' });
   if (token && reply) embed.fields.push({ name: 'Доставка', value: delivery[reply.delivery] });
@@ -303,6 +305,19 @@ export function responseEmbed(a) {
 }
 
 export function history(tickets, offset, staff, counts, filter = 'all') {
+  if (!staff && !counts.all) {
+    return {
+      embeds: [
+        {
+          color: colors.new,
+          title: 'У вас пока нет обращений',
+          description: 'После подачи здесь появятся номер, статус и ответы руководства.',
+        },
+      ],
+      components: [row(button('intake:personal', 'Подать обращение', 1))],
+      allowedMentions: noMentions,
+    };
+  }
   const section = staff ? 'inbox' : 'mine';
   const page = tickets.slice(0, 5);
   const fields = page.map((a) => ({

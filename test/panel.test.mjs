@@ -5,7 +5,11 @@ import { syncPanel, watchPanel } from '../src/panel.mjs';
 import { panelContent, panelButton, startMenu } from '../src/appeals-card.mjs';
 import { AppealStore } from '../src/appeals-core.mjs';
 
-test('одна публичная кнопка, служебный переход только в меню руководства', () => {
+test('две публичные кнопки, служебный переход только в меню руководства', () => {
+  assert.doesNotMatch(
+    JSON.stringify(panelContent()),
+    /Перед подачей|игрового паспорта|HTTPS|доказательства|Ответ и статус|Электронная приёмная/iu,
+  );
   const cfg = { ministerRoleId: 'minister', deputyRoleId: 'deputy' };
   const roles = (id) =>
     access({ memberPermissions: { has: () => true }, member: { roles: { cache: new Set([id]) } } }, cfg);
@@ -16,9 +20,9 @@ test('одна публичная кнопка, служебный перехо�
   assert.equal(startMenu('test', true).components[1].components[1].label, 'Рассмотреть обращения');
   assert.deepEqual(
     panelContent()
-      .components[0].components.at(-1)
+      .components[0].components.find((part) => part.type === 1)
       .components.map((b) => b.custom_id),
-    [panelButton],
+    [panelButton, 'mine:0'],
   );
 });
 test('панель остаётся последней без дублей и удаляет только свои предыдущие копии', async (t) => {
@@ -75,9 +79,7 @@ test('при запуске старая панель обновляется н�
     edit: async (data) => {
       edits++;
       assert.equal(data.files.length, 1);
-      old.components[0].components.unshift(
-        ...data.components[0].components.filter((part) => part.content),
-      );
+      old.components = JSON.parse(JSON.stringify(data.components).replaceAll('custom_id', 'customId'));
       return old;
     },
   };

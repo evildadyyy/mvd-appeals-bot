@@ -37,7 +37,7 @@ test('публичное уведомление не раскрывает лич
   ])
     assert.ok(!JSON.stringify(card).includes(field));
   const view = privateRecord(a, 'secret');
-  assert.ok(view.embeds[0].description.includes(a.body));
+  assert.equal(view.embeds[0].description, a.body.replace('@', '＠'));
   assert.ok(privateRecord(a, null, 1).embeds[0].description.includes(a.replies[0].text));
   assert.ok(!view.files && !card.files);
   assert.deepEqual(
@@ -76,4 +76,48 @@ test('в каждой категории своя подсказка для вс
     }
   }
   assert.equal(hints.size, CATEGORIES.size);
+});
+
+test('публичная карточка показывает статус, номер, время и кнопку справа без данных анкеты', () => {
+  for (const status of ['new', 'working', 'answered', 'closed']) {
+    const a = { status, id: 'MVD-1234567890AB', createdAt: 200000, name: 'Тест', contact: 'скрыто' };
+    const msg = renderAppealCard(a);
+    const section = msg.components[1].components[0];
+    assert.equal(section.type, 9);
+    assert.ok(section.components[0].content.startsWith('### '));
+    assert.ok(section.components[1].content.includes(a.id));
+    assert.ok(section.components[1].content.includes('<t:200:f>'));
+    assert.equal(section.accessory.custom_id, 'review:' + a.id);
+    assert.doesNotMatch(JSON.stringify(msg), /Тест|скрыто/);
+  }
+});
+test('личная карточка сохраняет абзацы, выводит реквизиты списком и подписывает ссылки', () => {
+  const a = {
+    id: 'MVD-1234567890AB',
+    category: 'crime',
+    organization: 'uvd',
+    status: 'new',
+    createdAt: 1,
+    userId: '100000000000000004',
+    name: 'Тест Анкеты',
+    passport: '123-456',
+    contact: '98765',
+    body: 'Первая строка.\nВторая строка.',
+    evidence: 'https://example.org/folder/video\nhttps://media.example.org/file',
+    replies: [],
+  };
+  const [view] = privateRecord(a, 'secret').embeds;
+  assert.equal(view.title, CATEGORIES.get(a.category));
+  assert.equal(view.description, a.body);
+  assert.equal(view.footer.text, '№ ' + a.id);
+  assert.equal(JSON.stringify(view).split('Зарегистрировано').length, 2);
+  assert.ok(view.fields.every((f) => !f.inline));
+  for (const field of [a.name, a.passport, a.userId, a.contact])
+    assert.ok(view.fields[0].value.includes(field));
+  assert.equal(
+    view.fields[1].value,
+    '[1 · example.org](https://example.org/folder/video)\n[2 · media.example.org](https://media.example.org/file)',
+  );
+  a.body = '[подмена](https://example.org) @everyone';
+  assert.equal(privateRecord(a).embeds[0].description, '\\[подмена\\](https://example.org) ＠everyone');
 });

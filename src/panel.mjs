@@ -79,10 +79,18 @@ export async function syncPanel(channel, store, botId) {
       ],
     };
   }
-  const panelText = (message) =>
-    message.components
-      .flatMap((c) => c.components?.map((part) => part.content).filter(Boolean) ?? [])
-      .join('\n');
+  const signature = (message) =>
+    JSON.stringify(
+      message.components.flatMap(
+        (container) =>
+          container.components?.map(
+            (part) =>
+              part.content ??
+              part.components?.map((b) => [b.customId ?? b.custom_id, b.label, b.style]) ??
+              part.type,
+          ) ?? [],
+      ),
+    );
   let active = last;
   if (!isPanel(last, botId))
     active = await channel.send({
@@ -90,7 +98,7 @@ export async function syncPanel(channel, store, botId) {
       nonce: randomBytes(12).toString('hex'),
       enforceNonce: true,
     });
-  else if (last.edit && panelText(last) !== panelText(panelContent())) {
+  else if (last.edit && signature(last) !== signature(panelContent())) {
     // Обновляем уже показанное сообщение один раз, сохраняя ссылку на панель.
     const next = payload();
     next.flags = 32768;

@@ -63,7 +63,12 @@ function fixture(t) {
       applicationId: bot,
       id: String(request++),
       message: messageId
-        ? { id: messageId, flags: new Set(messageId === msg ? [] : [MessageFlags.Ephemeral]) }
+        ? {
+            id: messageId,
+            flags: new Set(
+              [msg, '100000000000000012'].includes(messageId) ? [] : [MessageFlags.Ephemeral],
+            ),
+          }
         : null,
       memberPermissions: { has: () => false },
       member: { roles: { cache: new Set(staff ? [role] : []) } },
@@ -213,7 +218,7 @@ test('закрытие формы, смена категории и ведомс
   assert.equal(a.organization, 'gibdd');
   const status = receipt.components[0].components[0].custom_id;
   assert.equal((await act(status, { user: reviewer })).embeds, undefined);
-  assert.ok((await act(status)).embeds[0].title.includes(a.id));
+  assert.ok((await act(status)).embeds[0].footer.text.includes(a.id));
 });
 test('по запросу подставляются только собственные игровые данные, без описания и ссылок', async (t) => {
   const { db, act } = fixture(t);
@@ -286,4 +291,26 @@ test('фильтр новых дел сохраняет порядок и воз
   const refreshed = await act(last.components.at(-1).components.at(-1).custom_id, staff);
   assert.equal(refreshed.embeds[0].fields.length, 5);
   assert.equal(refreshed.components[0].components[0].options[0].value, cases[1].id);
+});
+
+test('история с общей панели видна только автору и не отменяет уже открытую форму', async (t) => {
+  const { act, open, records } = fixture(t);
+  const panel = { messageId: '100000000000000012' };
+  const modal = await open();
+  const empty = await act('mine:0', panel);
+  assert.equal(empty.flags, MessageFlags.Ephemeral);
+  assert.equal(empty.embeds[0].title, 'У вас пока нет обращений');
+  assert.equal((await act(empty.components[0].components[0].custom_id, panel)).embeds, undefined);
+  const receipt = await act(modal, { fields: form });
+  const own = await act('mine:0', panel);
+  assert.equal(own.flags, MessageFlags.Ephemeral);
+  assert.ok(own.embeds[0].fields[0].name.includes(receipt.embeds[0].fields[0].value));
+  const other = await act('mine:0', { ...panel, user: reviewer });
+  assert.equal(other.embeds[0].title, empty.embeds[0].title);
+  const menu = await act(other.components[0].components[0].custom_id, {
+    messageId: 'private',
+    user: reviewer,
+  });
+  assert.equal(menu.components[0].components[0].options.length, 8);
+  assert.equal(records.sent.length, 1);
 });

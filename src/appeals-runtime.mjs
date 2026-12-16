@@ -150,13 +150,15 @@ export function createService(client, store, cfg) {
     const panel = store.panel(cfg.guildId);
     ensure(panel && panel.channel === i.channelId, 'Откройте действующий канал приёмной.');
     const [action, key, option] = i.customId.split(':');
-    if (i.isButton() && i.customId === panelButton) {
-      ensure(panel.message === i.message?.id, 'Откройте последнюю панель приёмной.');
+    if (i.isButton() && [panelButton, 'intake:personal'].includes(i.customId)) {
+      const personal = i.customId === 'intake:personal';
+      ensure(
+        personal ? i.message?.flags?.has(MessageFlags.Ephemeral) : panel.message === i.message?.id,
+        'Откройте последнюю панель приёмной.',
+      );
       const token = sessions.open(actor, { kind: 'intake', stage: 'category' });
-      return i.reply({
-        ...eph,
-        ...startMenu(token, access(i, cfg).staff, store.stats(i.guildId, i.user.id, false)),
-      });
+      const menu = startMenu(token, access(i, cfg).staff, store.stats(i.guildId, i.user.id, false));
+      return personal ? i.update(menu) : i.reply({ ...eph, ...menu });
     }
 
     const filtering = i.isStringSelectMenu() && i.customId === 'filter:inbox';
