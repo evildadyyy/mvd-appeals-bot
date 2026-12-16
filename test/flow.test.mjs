@@ -70,7 +70,8 @@ function fixture(t) {
       customId: action,
       values: [value],
       fields: { getTextInputValue: (k) => fields[k] },
-      isButton: () => /^(intake|review|inbox|mine|retry|take|reply|close):/.test(action),
+      isButton: () =>
+        /^(intake|review|inbox|mine|retry|reuse|ticket|back|org|take|reply|close):/.test(action),
       isModalSubmit: () => !!fields,
       isStringSelectMenu: () => !!value,
       reply: async (x) => {
@@ -103,7 +104,7 @@ function fixture(t) {
       messageId: '100000000000000012',
     });
     const org = await act(start.components[0].components[0].custom_id, { value: 'crime' });
-    return (await act(org.components[0].components[0].custom_id, { value: 'uvd' })).custom_id;
+    return (await act(org.components[0].components[0].custom_id)).custom_id;
   }
   return { db, act, open, records, service, cache };
 }
@@ -116,7 +117,7 @@ test('анкета → исправление → карточка → сотр�
   assert.equal(retry.components[0].component.value, form.name);
   const result = await act(retry.custom_id, { fields: form });
   const [a] = db.mine(guildId, applicant);
-  assert.ok(result.content.includes(a.id));
+  assert.equal(result.embeds[0].fields[0].value, a.id);
   await act(modal, { fields: form });
   assert.equal(records.sent.length, 1);
   assert.equal(a.userId, applicant);
@@ -139,7 +140,7 @@ test('анкета → исправление → карточка → сотр�
   const list = await act('mine:0');
   assert.equal(list.components[0].components[0].options[0].value, a.id);
   const myCase = await act('record:mine', { value: a.id });
-  assert.ok(myCase.embeds[0].description.includes(form.body));
+  assert.ok(myCase.embeds[0].description.includes('Ваш ответ'));
   assert.equal((await act('record:mine', { value: a.id, user: reviewer })).embeds, undefined);
   assert.ok(
     (await act('personal:' + a.id, { value: '1', messageId: 'private' })).embeds[0].description.includes(
@@ -161,7 +162,7 @@ test('очередь сохраняет заявку при недоступно
   const rule = cache.get(guildId);
   cache.clear();
   const result = await act(await open(), { fields: form });
-  assert.match(result.content, /задерживается/u);
+  assert.match(result.embeds[0].description, /задерживается/u);
   assert.equal(records.sent.length, 0);
   assert.equal(db.pending(guildId).length, 1);
   cache.set(guildId, rule);
@@ -188,4 +189,101 @@ test('перенос старой заявки не повторяет упом�
   assert.ok(!JSON.stringify(records.sent).includes(form.name));
   assert.equal(db.get(a.id).messageId, msg);
   assert.equal(db.get(a.id).body, form.body);
+});
+
+test('закрытие формы, смена категории и ведомства, защита старой анкеты и личного статуса', async (t) => {
+  const { db, act, open } = fixture(t);
+  const first = await open();
+  const key = first.split(':')[1];
+  const again = await act('org:' + key + ':uvd');
+  assert.notEqual(again.custom_id, first);
+  assert.match((await act(first, { fields: form })).content, /устарела/);
+  const menu = await act('back:' + key);
+  const org = await act(menu.components[0].components[0].custom_id, { value: 'thanks' });
+  assert.deepEqual(
+    org.components[0].components.map((b) => b.label),
+    ['УВД по ЦАО', 'УГИБДД', 'ФСВНГ'],
+  );
+  const modal = await act(org.components[0].components[1].custom_id);
+  assert.match(modal.components[2].component.placeholder, /поблагодарить/);
+  assert.equal(db.mine(guildId, applicant).length, 0);
+  const receipt = await act(modal.custom_id, { fields: form });
+  const [a] = db.mine(guildId, applicant);
+  assert.equal(a.category, 'thanks');
+  assert.equal(a.organization, 'gibdd');
+  const status = receipt.components[0].components[0].custom_id;
+  assert.equal((await act(status, { user: reviewer })).embeds, undefined);
+  assert.ok((await act(status)).embeds[0].title.includes(a.id));
+});
+test('по запросу подставляются только собственные игровые данные, без описания и ссылок', async (t) => {
+  const { db, act } = fixture(t);
+  db.create(
+    { guildId, channelId, userId: applicant, request: '100000000000000111' },
+    { ...form, category: 'crime', organization: 'uvd', contact: 'example' },
+    Date.now() - 180000,
+  );
+  const choose = async (user) => {
+    const start = await act('intake:start', { messageId: '100000000000000012', user });
+    return act(start.components[0].components[0].custom_id, { value: 'crime', user });
+  };
+  const other = await choose(reviewer);
+  assert.ok(!JSON.stringify(other).includes('reuse:'));
+  const org = await choose(applicant);
+  const toggle = org.components[1].components.find((b) => b.custom_id.startsWith('reuse:')).custom_id;
+  const action = org.components[0].components[0].custom_id;
+  assert.ok(!(await act(action)).components.some((x) => x.component.value));
+  assert.equal((await act(toggle, { user: reviewer })).embeds, undefined);
+  await act(toggle);
+  const filled = await act(action);
+  assert.deepEqual(
+    filled.components.map((x) => x.component.value),
+    [form.name, form.passport, undefined, undefined, 'example'],
+  );
+  await act(toggle);
+  assert.ok(!(await act(action)).components.some((x) => x.component.value));
+});
+test('фильтр личной очереди сотрудника проверяет роль и исключает закрытые дела', async (t) => {
+  const { act, open, db } = fixture(t);
+  await act(await open(), { fields: form });
+  const [a] = db.mine(guildId, applicant);
+  const staff = { user: reviewer, staff: true, messageId: 'private' };
+  const review = await act('review:' + a.id, { ...staff, messageId: msg });
+  const [take, , close] = review.components.at(-1).components;
+  await act(take.custom_id, staff);
+  assert.equal((await act('filter:inbox', { value: 'assigned' })).embeds, undefined);
+  const list = await act('filter:inbox', { ...staff, value: 'assigned' });
+  assert.equal(list.components[0].components[0].options[0].value, a.id);
+  const refresh = list.components.at(-1).components[0].custom_id;
+  assert.equal(refresh, 'inbox:0:assigned');
+  await act(close.custom_id, staff);
+  assert.equal((await act(refresh, staff)).embeds[0].fields.length, 0);
+  assert.equal((await act('filter:inbox', { ...staff, value: 'closed' })).embeds[0].fields.length, 1);
+});
+
+test('фильтр новых дел сохраняет порядок и возвращает к первой странице при сокращении очереди', async (t) => {
+  const { db, act } = fixture(t);
+  const staff = { user: reviewer, staff: true, messageId: 'private' };
+  const cases = [];
+  for (let j = 0; j < 6; j++) {
+    const userId = '10000000000000003' + j;
+    const a = db.create(
+      { guildId, channelId, userId, request: '10000000000000006' + j },
+      { ...form, category: 'crime', organization: 'uvd' },
+      Date.now() - 60000 + 1000 * j,
+    );
+    a.messageId = '10000000000000007' + j;
+    db.save(a, false);
+    cases.push(a);
+  }
+  const first = await act('filter:inbox', { ...staff, value: 'new' });
+  assert.equal(first.components[0].components[0].options[0].value, cases[0].id);
+  const next = first.components.at(-1).components.at(-1).custom_id;
+  assert.equal(next, 'inbox:5:new');
+  const last = await act(next, staff);
+  assert.equal(last.components[0].components[0].options[0].value, cases[5].id);
+  cases[0].status = 'working';
+  db.save(cases[0], false);
+  const refreshed = await act(last.components.at(-1).components.at(-1).custom_id, staff);
+  assert.equal(refreshed.embeds[0].fields.length, 5);
+  assert.equal(refreshed.components[0].components[0].options[0].value, cases[1].id);
 });

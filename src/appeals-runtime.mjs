@@ -15,6 +15,7 @@ import {
   organizationMenu,
   intakeModal,
   retryRow,
+  receipt,
   answerModal,
   renderAppealCard,
   responseEmbed,
@@ -148,25 +149,35 @@ export function createService(client, store, cfg) {
 
     const panel = store.panel(cfg.guildId);
     ensure(panel && panel.channel === i.channelId, 'Откройте действующий канал приёмной.');
-    const [action, key] = i.customId.split(':');
+    const [action, key, option] = i.customId.split(':');
     if (i.isButton() && i.customId === panelButton) {
       ensure(panel.message === i.message?.id, 'Откройте последнюю панель приёмной.');
       const token = sessions.open(actor, { kind: 'intake', stage: 'category' });
-      return i.reply({ ...eph, ...startMenu(token, access(i, cfg).staff) });
+      return i.reply({
+        ...eph,
+        ...startMenu(token, access(i, cfg).staff, store.stats(i.guildId, i.user.id, false)),
+      });
     }
 
-    if (i.isButton() && ['mine', 'inbox'].includes(action)) {
-      const staff = action === 'inbox';
+    const filtering = i.isStringSelectMenu() && i.customId === 'filter:inbox';
+    if (filtering || (i.isButton() && ['mine', 'inbox'].includes(action))) {
+      const staff = filtering || action === 'inbox';
       if (staff) staffContext(i);
-      ensure(/^\d{1,7}$/.test(key) && Number(key) % 5 === 0, 'Неверная страница.');
-      const offset = Number(key);
-      const tickets = staff ? store.inbox(i.guildId, offset) : store.mine(i.guildId, i.user.id, offset);
-      const page = history(tickets, offset, staff);
-      if (
-        i.message?.flags?.has(MessageFlags.Ephemeral) &&
-        i.message.components?.[0]?.components?.[0]?.customId === 'record:' + action
-      )
-        return i.update(page);
+      const filter = filtering ? i.values[0] : (option ?? 'all');
+      ensure(filtering || (/^\d{1,7}$/.test(key) && Number(key) % 5 === 0), 'Неверная страница.');
+      ensure(
+        (staff || filter === 'all') &&
+          ['all', 'new', 'working', 'assigned', 'answered', 'closed'].includes(filter),
+        'Недоступный фильтр.',
+      );
+      const counts = store.stats(i.guildId, i.user.id, staff);
+      const last = Math.max(0, Math.floor((counts[filter] - 1) / 5) * 5);
+      const offset = filtering ? 0 : Math.min(last, Number(key));
+      const tickets = staff
+        ? store.inbox(i.guildId, offset, filter, i.user.id)
+        : store.mine(i.guildId, i.user.id, offset);
+      const page = history(tickets, offset, staff, counts, filter);
+      if ((filtering || option) && i.message?.flags?.has(MessageFlags.Ephemeral)) return i.update(page);
       return i.reply({ ...eph, ...page });
     }
     if (
@@ -191,10 +202,13 @@ export function createService(client, store, cfg) {
       });
       return i.reply({ ...eph, ...privateRecord(a, token) });
     }
-    if (i.isStringSelectMenu() && i.customId === 'record:mine') {
-      const a = store.get(i.values[0]);
+    if (
+      (i.isStringSelectMenu() && i.customId === 'record:mine') ||
+      (i.isButton() && action === 'ticket')
+    ) {
+      const a = store.get(action === 'ticket' ? key : i.values[0]);
       ensure(a && a.guildId === i.guildId && a.userId === i.user.id, 'Обращение не найдено.');
-      return i.reply({ ...eph, ...privateRecord(a) });
+      return i.reply({ ...eph, ...privateRecord(a, null, a.replies.length) });
     }
     if (i.isStringSelectMenu() && ['pages', 'personal'].includes(action)) {
       ensure(i.message?.flags?.has(MessageFlags.Ephemeral), 'Откройте личную карточку.');
@@ -221,21 +235,42 @@ export function createService(client, store, cfg) {
       ensure(i.values.length === 1 && CATEGORIES.has(i.values[0]), 'Выберите категорию.');
       s.category = i.values[0];
       s.stage = 'org';
-      return i.update(organizationMenu(key, s.category));
+      s.previous = store.previousDetails(i.guildId, i.user.id);
+      return i.update(organizationMenu(key, s.category, !!s.previous, !!s.prefill));
     }
-    if (i.isStringSelectMenu() && action === 'org') {
-      const s = sessions.read(key, actor, 'org');
-      ensure(i.values.length === 1 && ORGANIZATIONS.has(i.values[0]), 'Выберите организацию.');
-      s.organization = i.values[0];
+    if (i.isButton() && action === 'reuse') {
+      const s = sessions.read(key, actor, ['org', 'submit']);
+      ensure(s.previous, 'Нет предыдущего обращения.');
+      if (s.draft)
+        throw new InputError('Используйте «Исправить анкету», чтобы сохранить уже введённые данные.');
+      s.prefill = s.prefill ? null : s.previous;
+      s.revision = (s.revision ?? 0) + 1;
+      return i.update(organizationMenu(key, s.category, true, !!s.prefill));
+    }
+    if (i.isButton() && action === 'back') {
+      const s = sessions.read(key, actor, ['org', 'submit']);
+      s.stage = 'category';
+      delete s.organization;
+      return i.update(startMenu(key, access(i, cfg).staff, store.stats(i.guildId, i.user.id, false)));
+    }
+    if (i.isButton() && (action === 'org' || action === 'retry')) {
+      const s = sessions.read(key, actor, ['org', 'submit']);
+      if (action === 'org') {
+        ensure(ORGANIZATIONS.has(option), 'Выберите ведомство.');
+        s.organization = option;
+      } else {
+        ensure(s.organization && s.draft, 'Откройте анкету через кнопку ведомства.');
+      }
       s.stage = 'submit';
-      return i.showModal(intakeModal(key, s));
-    }
-    if (i.isButton() && action === 'retry') {
-      const s = sessions.read(key, actor, 'submit');
+      s.revision = (s.revision ?? 0) + 1;
       return i.showModal(intakeModal(key, s));
     }
     if (i.isModalSubmit() && action === 'submit') {
       const s = sessions.read(key, actor, 'submit');
+      ensure(
+        option === String(s.revision),
+        'Эта анкета устарела. Используйте последнюю открытую форму.',
+      );
       // Валидация и запись синхронны. Сеанс закрывается до первого сетевого запроса.
       const draft = Object.fromEntries(
         ['name', 'passport', 'body', 'evidence', 'contact'].map((k) => [
@@ -257,16 +292,7 @@ export function createService(client, store, cfg) {
       sessions.drop(key);
       await i.deferReply(eph);
       const posted = await serial(a.id, () => updateCard(a));
-      return i.editReply({
-        content:
-          '**Обращение № ' +
-          a.id +
-          '**\n' +
-          (posted
-            ? 'Передано сотрудникам.'
-            : 'Сохранено. Отправка в канал задерживается, бот повторит попытку.') +
-          '\nСтатус и ответы доступны в разделе «Мои обращения».',
-      });
+      return i.editReply(receipt(a, posted));
     }
     if (i.isButton() && ['take', 'reply', 'close'].includes(action)) {
       const ctx = staffContext(i);

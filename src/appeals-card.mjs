@@ -34,6 +34,7 @@ const select = (custom_id, placeholder, options) =>
   });
 
 export const panelButton = 'intake:start';
+const panelTitle = '## Электронная приёмная МВД';
 export function panelContent() {
   return {
     flags: 32768 | 4096,
@@ -48,53 +49,118 @@ export function panelContent() {
             items: [
               {
                 media: { url: 'attachment://mvd-header.png' },
-                description: 'Обращения в МВД • Кутузовский федеральный округ',
+                description: 'МВД • Кутузовский федеральный округ',
               },
             ],
           },
-          text(
-            '## Электронная приёмная\nВыберите ведомство и заполните анкету. Подготовьте номер игрового паспорта и ссылки на доказательства.',
-          ),
-          text(
-            'Ответ придёт в личные сообщения Discord. Чтобы проверить статус, нажмите «Подать обращение», затем «Мои обращения».',
-          ),
+          text(panelTitle + '\n**УВД по ЦАО**  ·  **УГИБДД**  ·  **ФСВНГ**'),
           divider(),
-          row(button(panelButton, 'Подать обращение', 1)),
+          text(
+            '**Перед подачей**\nПодготовьте номер игрового паспорта и от 1 до 5 HTTPS-ссылок на доказательства.',
+          ),
+          text(
+            '**Ответ и статус**\nОтвет придёт в личные сообщения. Нажмите кнопку ниже и выберите «Мои обращения», чтобы проверить статус.',
+          ),
+          text('-# Анкета доступна только вам и руководству МВД.'),
+          row({ ...button(panelButton, 'Подать обращение', 1), emoji: { name: '✉️' } }),
         ],
       },
     ],
   };
 }
-export function startMenu(key, staff) {
+const hints = {
+  complaint: 'Укажите сотрудника, дату и место. Опишите, что произошло.',
+  crime: 'Что произошло, где и когда? Кто участвовал и были ли свидетели?',
+  review: 'Какое решение вы оспариваете и почему? Укажите дату или номер дела.',
+  corruption: 'Когда и при каких обстоятельствах это произошло? Укажите участников.',
+  thanks: 'Кого вы хотите поблагодарить и за какую помощь?',
+  question: 'Опишите ситуацию и сформулируйте вопрос руководству.',
+  suggestion: 'Что предлагаете изменить? Как это поможет?',
+  other: 'Опишите ситуацию и укажите, какого результата вы ожидаете.',
+};
+export function startMenu(key, staff, counts) {
+  const open = counts ? counts.all - counts.closed : 0;
   return {
     embeds: [
       {
         color: colors.new,
-        title: 'МВД  •  Электронная приёмная',
+        author: { name: 'Электронная приёмная    /    1 из 3' },
+        title: 'С чем вы обращаетесь?',
         description:
-          '**1 из 3  ·  Тип обращения**\nВыберите подходящую категорию.\n\nПодготовьте номер игрового паспорта и ссылки на доказательства. Указывайте только игровые данные. Анкета видна только вам.',
+          'Выберите категорию, затем ведомство.' +
+          (open ? '\nОткрытых обращений у вас сейчас — **' + open + '**.' : ''),
+        footer: { text: 'Личное меню  •  Сеанс действует 15 минут' },
       },
     ],
     components: [
-      select('category:' + key, 'Выберите тип обращения', CATEGORIES),
+      select('category:' + key, 'Выбрать категорию', CATEGORIES),
       row(
-        button('mine:0', 'Мои обращения'),
+        button('mine:0', open ? 'Мои обращения (' + open + ')' : 'Мои обращения'),
         ...(staff ? [button('inbox:0', 'Рассмотреть обращения')] : []),
       ),
     ],
   };
 }
-export function organizationMenu(key, category) {
+export function organizationMenu(key, category, canReuse = false, reuse = false) {
+  const departments = [...ORGANIZATIONS].map(([id, label]) => button('org:' + key + ':' + id, label, 1));
+  const controls = [button('back:' + key, 'Назад')];
+  if (canReuse)
+    controls.push(
+      button('reuse:' + key, reuse ? 'Убрать мои данные' : 'Подставить мои данные', reuse ? 3 : 2),
+    );
   return {
     embeds: [
       {
         color: colors.new,
-        title: CATEGORIES.get(category),
+        author: { name: 'Электронная приёмная    /    2 из 3' },
+        title: 'В какое ведомство направить обращение?',
         description:
-          '**2 из 3  ·  Организация**\nВыберите ведомство, к которому относится обращение. Затем заполните анкету.',
+          '**' +
+          CATEGORIES.get(category) +
+          '**\n' +
+          hints[category] +
+          '\n\nНажмите на название ведомства, чтобы открыть анкету.',
+        ...(canReuse
+          ? {
+              fields: [
+                {
+                  name: reuse ? 'Автозаполнение включено' : 'Повторная подача',
+                  value: reuse
+                    ? 'В анкете появятся имя, игровой паспорт и контакт из последнего обращения. Их можно изменить.'
+                    : 'Чтобы скопировать имя, игровой паспорт и контакт из последнего обращения, нажмите «Подставить мои данные» перед выбором ведомства.',
+                },
+              ],
+            }
+          : {}),
+        footer: {
+          text: 'Закрыли анкету? Нажмите на ведомство ещё раз. Неотправленный текст не сохраняется.',
+        },
       },
     ],
-    components: [select('org:' + key, 'Выберите организацию', ORGANIZATIONS)],
+    components: [row(...departments), row(...controls)],
+  };
+}
+export function receipt(a, posted) {
+  return {
+    embeds: [
+      {
+        color: posted ? colors.answered : colors.new,
+        author: { name: 'Электронная приёмная  •  ' + ORGANIZATIONS.get(a.organization) },
+        title: posted ? 'Обращение зарегистрировано' : 'Обращение сохранено',
+        description: posted
+          ? 'Руководство получило обращение. Ответ появится в разделе «Мои обращения», даже если у вас закрыты личные сообщения.'
+          : 'Отправка в канал задерживается. Бот повторит попытку автоматически. Повторно подавать обращение не нужно.',
+        fields: [
+          { name: 'Номер', value: a.id, inline: true },
+          { name: 'Подано', value: '<t:' + Math.floor(a.createdAt / 1000) + ':f>', inline: true },
+        ],
+        footer: { text: 'Вашу анкету видите только вы и руководство' },
+      },
+    ],
+    components: [
+      row(button('ticket:' + a.id, 'Проверить статус', 1), button('mine:0', 'Мои обращения')),
+    ],
+    allowedMentions: noMentions,
   };
 }
 function field(id, label, placeholder, value) {
@@ -111,18 +177,18 @@ function field(id, label, placeholder, value) {
   return new LabelBuilder().setLabel(label).setTextInputComponent(element);
 }
 export function intakeModal(key, session) {
-  const v = session.draft ?? {};
+  const v = session.draft ?? session.prefill ?? {};
   return new ModalBuilder()
-    .setCustomId('submit:' + key)
+    .setCustomId('submit:' + key + ':' + (session.revision ?? 1))
     .setTitle('3 из 3  ·  ' + ORGANIZATIONS.get(session.organization))
     .addLabelComponents(
       field('name', 'Имя и фамилия', 'Игровое имя и фамилия', v.name),
-      field('passport', 'Номер паспорта', 'Только игровой номер', v.passport),
-      field('body', 'Описание обращения', 'Укажите обстоятельства, место и время', v.body),
+      field('passport', 'Номер игрового паспорта', 'Например, 123-456', v.passport),
+      field('body', 'Описание обращения', hints[session.category] ?? hints.other, v.body),
       field(
         'evidence',
         'Ссылки на доказательства',
-        'От 1 до 5 ссылок https://, по одной на строку',
+        'https://…  •  До 5 ссылок, каждая с новой строки',
         v.evidence,
       ),
       field('contact', 'Контакт для связи (необязательно)', 'Ответ поступит в Discord', v.contact),
@@ -236,41 +302,69 @@ export function responseEmbed(a) {
   };
 }
 
-export function history(tickets, offset = 0, staff = false) {
+export function history(tickets, offset, staff, counts, filter = 'all') {
   const section = staff ? 'inbox' : 'mine';
-  if (!tickets.length && staff) return { content: 'Обращений пока нет.' };
-  if (!tickets.length)
-    return { content: 'У вас пока нет обращений. Выберите категорию в меню приёмной.' };
   const page = tickets.slice(0, 5);
-  const nav = [];
-  if (offset > 0) nav.push(button(section + ':' + (offset - 5), 'Назад'));
-  if (tickets.length > 5) nav.push(button(section + ':' + (offset + 5), 'Далее'));
-  return {
-    components: [
+  const fields = page.map((a) => ({
+    name: icons[a.status] + '  ' + ORGANIZATIONS.get(a.organization) + '  ·  ' + a.id,
+    value:
+      '**' +
+      STATUSES[a.status] +
+      '**  ·  <t:' +
+      Math.floor(a.createdAt / 1000) +
+      ':R>' +
+      (staff && a.assignee ? '  ·  <@' + a.assignee + '>' : '') +
+      (a.replies.length ? '\n' + safe(a.replies.at(-1).text, 150) : ''),
+  }));
+  const embed = {
+    color: colors.new,
+    title: staff ? 'Обращения в МВД' : 'Мои обращения',
+    description: staff
+      ? 'Новые **' +
+        counts.new +
+        '**  ·  На рассмотрении **' +
+        counts.working +
+        '**  ·  С ответом **' +
+        counts.answered +
+        '**'
+      : 'Открытые **' + (counts.all - counts.closed) + '**  ·  Закрытые **' + counts.closed + '**',
+    fields,
+    footer: {
+      text: page.length
+        ? 'Показаны ' + (offset + 1) + '–' + (offset + page.length) + ' из ' + counts[filter]
+        : 'Здесь пока нет обращений',
+    },
+  };
+  const components = [];
+  if (page.length)
+    components.push(
       select(
         'record:' + section,
-        'Открыть полное обращение',
-        page.map((a) => [a.id, a.id + ' · ' + ORGANIZATIONS.get(a.organization)]),
+        'Открыть обращение',
+        page.map((a) => [a.id, ORGANIZATIONS.get(a.organization) + ' · ' + a.id]),
       ),
-      ...(nav.length ? [row(...nav)] : []),
-    ],
-    embeds: [
-      {
-        color: colors.new,
-        title: staff ? 'Обращения в МВД' : 'Мои обращения',
-        description: 'Выберите номер обращения, чтобы получить анкету и все ответы.',
-        fields: page.map((a) => ({
-          name: a.id + '  ·  ' + ORGANIZATIONS.get(a.organization),
-          value:
-            icons[a.status] +
-            ' ' +
-            STATUSES[a.status] +
-            '  ·  <t:' +
-            Math.floor(a.createdAt / 1000) +
-            ':d>' +
-            (a.replies.length ? '\n' + safe(a.replies.at(-1).text, 250) : ''),
-        })),
-      },
-    ],
-  };
+    );
+  if (staff) {
+    const options = [
+      ['all', 'Все'],
+      ['new', 'Новые'],
+      ['assigned', 'Закреплены за мной'],
+      ['working', 'На рассмотрении'],
+      ['answered', 'С ответом'],
+      ['closed', 'Закрытые'],
+    ];
+    const statuses = select(
+      'filter:inbox',
+      'Выбрать статус',
+      options.map(([id, label]) => [id, label + ' · ' + counts[id]]),
+    );
+    for (const o of statuses.components[0].options) o.default = o.value === filter;
+    components.push(statuses);
+  }
+  const nav = [];
+  if (offset > 0) nav.push(button(section + ':' + (offset - 5) + ':' + filter, 'Назад'));
+  nav.push(button(section + ':' + offset + ':' + filter, 'Обновить'));
+  if (tickets.length > 5) nav.push(button(section + ':' + (offset + 5) + ':' + filter, 'Далее'));
+  components.push(row(...nav));
+  return { embeds: [embed], components, allowedMentions: noMentions };
 }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderAppealCard, privateRecord, intakeModal } from '../src/appeals-card.mjs';
+import { CATEGORIES, ORGANIZATIONS } from '../src/appeals-core.mjs';
 import { validateConfig } from '../src/appeals-runtime.mjs';
 
 test('публичное уведомление не раскрывает личные сведения, полные тексты читаются без вложений', () => {
@@ -61,4 +62,18 @@ test('роль everyone и неверные ID каналов не допуск�
   const bot = '100000000000000003';
   assert.throws(() => validateConfig({ ...cfg, ministerRoleId: cfg.guildId }, bot));
   assert.throws(() => validateConfig({ ...cfg, panelChannelId: 'fake' }, bot));
+});
+
+test('в каждой категории своя подсказка для всех трёх ведомств', () => {
+  const hints = new Set();
+  for (const category of CATEGORIES.keys()) {
+    for (const [organization, name] of ORGANIZATIONS) {
+      const modal = intakeModal('key', { category, organization }).toJSON();
+      assert.ok(modal.title.includes(name));
+      const hint = modal.components[2].component.placeholder;
+      assert.ok(hint.length > 0 && hint.length <= 100);
+      hints.add(hint);
+    }
+  }
+  assert.equal(hints.size, CATEGORIES.size);
 });

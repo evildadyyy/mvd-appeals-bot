@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access } from '../src/appeals-runtime.mjs';
-import { syncPanel } from '../src/panel.mjs';
+import { syncPanel, watchPanel } from '../src/panel.mjs';
 import { panelContent, panelButton, startMenu } from '../src/appeals-card.mjs';
 import { AppealStore } from '../src/appeals-core.mjs';
 
@@ -62,4 +62,47 @@ test('панель остаётся последней без дублей и у
   assert.equal(store.panel('guild').message, second);
   records.delete(second);
   assert.notEqual(await sync(), second);
+});
+
+test('при запуске старая панель обновляется на месте только один раз', async (t) => {
+  const store = new AppealStore(':memory:');
+  t.after(() => store.close());
+  let edits = 0;
+  const old = {
+    id: 'original',
+    author: { id: 'bot' },
+    components: [{ components: [{ components: [{ customId: panelButton }] }] }],
+    edit: async (data) => {
+      edits++;
+      assert.equal(data.files.length, 1);
+      old.components[0].components.unshift(
+        ...data.components[0].components.filter((part) => part.content),
+      );
+      return old;
+    },
+  };
+  const channel = {
+    id: 'public',
+    guildId: 'guild',
+    messages: { fetch: async () => new Map([[old.id, old]]) },
+  };
+  assert.equal(await syncPanel(channel, store, 'bot'), old.id);
+  assert.equal(await syncPanel(channel, store, 'bot'), old.id);
+  assert.equal(edits, 1);
+});
+test('первая ошибка загрузки панели передаётся процедуре запуска', async (t) => {
+  const store = new AppealStore(':memory:');
+  t.after(() => store.close());
+  const channel = {
+    guildId: 'guild',
+    messages: {
+      fetch: async () => {
+        throw Error('offline');
+      },
+    },
+  };
+  const panel = watchPanel(channel, store, 'bot', assert.fail);
+  t.after(() => panel.stop());
+  await assert.rejects(panel.refresh(true), /offline/);
+  assert.ok(!store.panel('guild'));
 });

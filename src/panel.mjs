@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ChannelType, PermissionFlagsBits as P, ApplicationCommandType } from 'discord.js';
 import { ensure } from './appeals-core.mjs';
@@ -67,17 +68,34 @@ export async function syncPanel(channel, store, botId) {
       });
     if (isPanel(previous, botId)) copies.push(previous);
   }
-  const active = isPanel(last, botId)
-    ? last
-    : await channel.send({
-        ...panelContent(),
-        files: [
-          {
-            attachment: fileURLToPath(new URL('../assets/mvd-banner-official.png', import.meta.url)),
-            name: 'mvd-header.png',
-          },
-        ],
-      });
+  function payload() {
+    return {
+      ...panelContent(),
+      files: [
+        {
+          attachment: fileURLToPath(new URL('../assets/mvd-banner-official.png', import.meta.url)),
+          name: 'mvd-header.png',
+        },
+      ],
+    };
+  }
+  const panelText = (message) =>
+    message.components
+      .flatMap((c) => c.components?.map((part) => part.content).filter(Boolean) ?? [])
+      .join('\n');
+  let active = last;
+  if (!isPanel(last, botId))
+    active = await channel.send({
+      ...payload(),
+      nonce: randomBytes(12).toString('hex'),
+      enforceNonce: true,
+    });
+  else if (last.edit && panelText(last) !== panelText(panelContent())) {
+    // Обновляем уже показанное сообщение один раз, сохраняя ссылку на панель.
+    const next = payload();
+    next.flags = 32768;
+    active = await last.edit({ ...next, attachments: [] });
+  }
   if (saved?.message !== active.id || saved?.channel !== channel.id)
     store.savePanel(channel.guildId, channel.id, active.id);
   for (const stale of copies)
@@ -112,12 +130,13 @@ export function watchPanel(channel, store, botId, onError) {
     );
     timer.unref();
   }
-  async function refresh() {
+  async function refresh(initial = false) {
     if (stopped || running) return running;
     running = syncPanel(channel, store, botId);
     try {
       await running;
     } catch (e) {
+      if (initial) throw e;
       onError(e);
     } finally {
       running = undefined;

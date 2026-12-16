@@ -20,6 +20,8 @@ async function main() {
   const client = new Client({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
     partials: [Partials.Message],
+    // При медленной загрузке баннера не отправляем панель заново через 15 секунд.
+    rest: { timeout: 60_000 },
     allowedMentions: { parse: [] },
   });
   const states = new Map();
@@ -34,7 +36,6 @@ async function main() {
       state = { db, service };
       states.set(guild.id, state);
       const flush = () => service.flush().catch((err) => logError('Очередь', err));
-      state.timer = setInterval(flush, 30000).unref();
       state.flush = flush;
     }
     if (state.loading) return;
@@ -42,14 +43,21 @@ async function main() {
     try {
       await removeOldCommands(guild).catch((err) => logError('Удаление старых команд', err));
       const ch = await intakeChannel(guild, state.db, server);
+      clearInterval(state.timer);
       state.panel?.stop();
       state.panel = watchPanel(ch, state.db, client.user.id, (e) => logError('Панель', e));
-      await state.panel.refresh();
+      await state.panel.refresh(true);
       console.log('Канал приёмной', guild.id, ch.id, state.db.panel(guild.id)?.message);
       await state.service.channel();
       state.db.moveToPanel(guild.id, ch.id);
+      state.timer = setInterval(state.flush, 30000).unref();
       state.flush();
       console.log('Единая приёмная готова.');
+    } catch (err) {
+      state.panel?.stop();
+      state.panel = undefined;
+      clearInterval(state.timer);
+      throw err;
     } finally {
       state.loading = false;
     }

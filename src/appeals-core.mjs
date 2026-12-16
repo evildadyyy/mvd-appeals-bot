@@ -119,7 +119,7 @@ export class Sessions {
     ensure(
       s &&
         s.expires > now &&
-        s.stage === stage &&
+        (Array.isArray(stage) ? stage.includes(s.stage) : s.stage === stage) &&
         ['userId', 'guildId', 'channelId'].every((k) => s[k] === actor[k]),
       'Эта форма устарела или открыта другим участником. Начните заново.',
     );
@@ -195,6 +195,15 @@ export class AppealStore {
   savePanel(guild, channel, message) {
     this.db.prepare('INSERT OR REPLACE INTO intake_panel VALUES (?,?,?)').run(guild, channel, message);
   }
+
+  previousDetails(guild, user) {
+    const row = this.db
+      .prepare(
+        "SELECT json_extract(data,'$.name') AS name, json_extract(data,'$.passport') AS passport, json_extract(data,'$.contact') AS contact FROM tickets WHERE guild=? AND author=? ORDER BY created DESC LIMIT 1",
+      )
+      .get(guild, user);
+    return row && { ...row };
+  }
   mine(guild, user, offset = 0) {
     return this.db
       .prepare(
@@ -204,13 +213,32 @@ export class AppealStore {
       .map((row) => JSON.parse(row.data));
   }
 
-  inbox(guild, offset = 0) {
+  inbox(guild, offset = 0, filter = 'all', user = '') {
+    ensure(['all', 'assigned', ...Object.keys(STATUSES)].includes(filter), 'Выберите фильтр из списка.');
     return this.db
       .prepare(
-        "SELECT data FROM tickets WHERE guild=? AND json_extract(data,'$.messageId') IS NOT NULL ORDER BY (status='closed'),created DESC LIMIT 6 OFFSET ?",
+        "SELECT data FROM tickets WHERE guild=? AND json_extract(data,'$.messageId') IS NOT NULL " +
+          "AND (?='all' OR status=? OR (?='assigned' AND status!='closed' AND json_extract(data,'$.assignee')=?)) " +
+          "ORDER BY (status='new') DESC,(status='closed'),CASE WHEN status='new' THEN created ELSE -created END, id LIMIT 6 OFFSET ?",
       )
-      .all(guild, offset)
+      .all(guild, filter, filter, filter, user, offset)
       .map((row) => JSON.parse(row.data));
+  }
+
+  stats(guild, user, staff) {
+    const counts = { all: 0, assigned: 0, new: 0, working: 0, answered: 0, closed: 0 };
+    const rows = this.db
+      .prepare(
+        "SELECT status, count(*) AS total, count(*) FILTER (WHERE status!='closed' AND json_extract(data,'$.assignee')=?) AS assigned " +
+          "FROM tickets WHERE guild=? AND ((?=1 AND json_extract(data,'$.messageId') IS NOT NULL) OR (?=0 AND author=?)) GROUP BY status",
+      )
+      .all(user, guild, Number(staff), Number(staff), user);
+    for (const r of rows) {
+      counts.all += r.total;
+      counts.assigned += r.assigned;
+      counts[r.status] = r.total;
+    }
+    return counts;
   }
   moveToPanel(guild, channel) {
     // Повторный запуск не меняет уже перенесённые дела.
@@ -257,7 +285,9 @@ export class AppealStore {
         .get(guildId, userId);
       ensure(
         counts.latest === null || now - counts.latest >= 120_000,
-        'Между обращениями нужно подождать две минуты.',
+        'Следующее обращение можно подать <t:' +
+          Math.ceil((counts.latest + 120000) / 1000) +
+          ':R>. Заполненные поля сохранены на время сеанса.',
       );
       ensure(counts.active < 3, 'У вас уже три незакрытых обращения. Проверьте раздел «Мои обращения».');
       ensure(
