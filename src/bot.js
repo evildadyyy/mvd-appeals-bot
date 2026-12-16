@@ -35,7 +35,7 @@ async function main() {
       states.set(guild.id, state);
       const flush = () => service.flush().catch((err) => logError('Очередь', err));
       state.timer = setInterval(flush, 30000).unref();
-      flush();
+      state.flush = flush;
     }
     if (state.loading) return;
     state.loading = true;
@@ -47,7 +47,9 @@ async function main() {
       await state.panel.refresh();
       console.log('Канал приёмной', guild.id, ch.id, state.db.panel(guild.id)?.message);
       await state.service.channel();
-      console.log('Закрытый канал проверен. Приёмная готова.');
+      state.db.moveToPanel(guild.id, ch.id);
+      state.flush();
+      console.log('Единая приёмная готова.');
     } finally {
       state.loading = false;
     }

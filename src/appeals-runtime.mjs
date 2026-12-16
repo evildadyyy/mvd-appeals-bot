@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url';
 import { ChannelType, MessageFlags, PermissionFlagsBits as P } from 'discord.js';
 import {
   CATEGORIES,
@@ -19,7 +18,7 @@ import {
   answerModal,
   renderAppealCard,
   responseEmbed,
-  fullRecord,
+  privateRecord,
   history,
   noMentions,
 } from './appeals-card.mjs';
@@ -36,37 +35,12 @@ export function access(i, cfg) {
 }
 export function validateConfig(cfg, appId) {
   ensure(
-    [cfg.guildId, cfg.notificationChannelId, appId].every(snowflake) &&
-      (cfg.panelChannelId == null ||
-        (snowflake(cfg.panelChannelId) && cfg.panelChannelId !== cfg.notificationChannelId)) &&
+    [cfg.guildId, appId].every(snowflake) &&
+      (cfg.panelChannelId == null || snowflake(cfg.panelChannelId)) &&
       reviewRoles(cfg).every((id) => snowflake(id) && id !== cfg.guildId) &&
       new Set(reviewRoles(cfg)).size === reviewRoles(cfg).length,
     'Проверьте ID приложения, сервера, канала и роли.',
   );
-}
-
-export function checkChannel(channel, cfg, botId) {
-  ensure(
-    channel?.guildId === cfg.guildId &&
-      channel.id === cfg.notificationChannelId &&
-      channel.type === ChannelType.GuildText,
-    'Проверьте канал сотрудников.',
-  );
-  const rules = channel.permissionOverwrites.cache;
-  ensure(
-    rules.get(cfg.guildId)?.deny.has(P.ViewChannel) &&
-      ![...rules.values()].some(
-        (r) => r.allow.has(P.ViewChannel) && !reviewRoles(cfg).includes(r.id) && r.id !== botId,
-      ),
-    'Канал должен быть закрыт для всех, кроме бота, администраторов и ролей руководства.',
-  );
-  ensure(
-    channel
-      .permissionsFor(botId)
-      ?.has([P.ViewChannel, P.SendMessages, P.AttachFiles, P.ReadMessageHistory]),
-    'Боту не хватает прав в канале сотрудников.',
-  );
-  return channel;
 }
 
 export function logError(scope, err) {
@@ -84,12 +58,18 @@ export function createService(client, store, cfg) {
   const sessions = new Sessions();
   const limiter = new RateLimit();
   const locks = new Map();
-  const channel = async () =>
-    checkChannel(
-      await client.channels.fetch(cfg.notificationChannelId, { force: true }),
-      cfg,
-      client.user.id,
+  const channel = async () => {
+    const panel = store.panel(cfg.guildId);
+    ensure(panel, 'Приёмная ещё не настроена.');
+    const target = await client.channels.fetch(panel.channel);
+    ensure(
+      target?.guildId === cfg.guildId &&
+        target.id === panel.channel &&
+        target.type === ChannelType.GuildText,
+      'Проверьте канал приёмной.',
     );
+    return target;
+  };
 
   async function serial(id, work) {
     const task = (locks.get(id) ?? Promise.resolve()).catch(() => {}).then(work);
@@ -102,25 +82,17 @@ export function createService(client, store, cfg) {
   }
 
   async function publish(a) {
-    ensure(
-      a.guildId === cfg.guildId && a.channelId === cfg.notificationChannelId,
-      'Канал обращения изменился.',
-    );
     const target = await channel();
-    const payload = {
-      ...renderAppealCard(a),
-      attachments: [],
-      files: [
-        ...fullRecord(a).files,
-        {
-          attachment: fileURLToPath(new URL('../assets/mvd-banner-official.png', import.meta.url)),
-          name: 'mvd-header.png',
-        },
-      ],
-    };
+    ensure(a.guildId === cfg.guildId && a.channelId === target.id, 'Канал обращения изменился.');
+    const payload = renderAppealCard(a, reviewRoles(cfg), !a.messageId && !a.migrated);
+    if (a.migrated && !a.messageId) payload.flags |= MessageFlags.SuppressNotifications;
     if (a.messageId) await target.messages.edit(a.messageId, payload);
     else {
-      const message = await target.send({ ...payload, nonce: a.id, enforceNonce: true });
+      const message = await target.send({
+        ...payload,
+        nonce: a.migrated ? 'move-' + a.id : a.id,
+        enforceNonce: true,
+      });
       a.messageId = message.id;
     }
     store.save(a, false);
@@ -152,7 +124,7 @@ export function createService(client, store, cfg) {
   function staffContext(i) {
     const { admin, staff } = access(i, cfg);
     ensure(
-      staff && i.channelId === cfg.notificationChannelId,
+      staff && i.channelId === store.panel(cfg.guildId)?.channel,
       'Действие доступно только сотрудникам в канале приёмной.',
     );
     return {
@@ -174,35 +146,75 @@ export function createService(client, store, cfg) {
     ensure(limiter.allow(i.user.id), 'Слишком много действий. Подождите 30 секунд.');
     const actor = { userId: i.user.id, guildId: i.guildId, channelId: i.channelId };
 
+    const panel = store.panel(cfg.guildId);
+    ensure(panel && panel.channel === i.channelId, 'Откройте действующий канал приёмной.');
     const [action, key] = i.customId.split(':');
     if (i.isButton() && i.customId === panelButton) {
-      const panel = store.panel(cfg.guildId);
-      ensure(
-        panel && panel.channel === i.channelId && panel.message === i.message?.id,
-        'Откройте последнюю панель приёмной.',
-      );
+      ensure(panel.message === i.message?.id, 'Откройте последнюю панель приёмной.');
       const token = sessions.open(actor, { kind: 'intake', stage: 'category' });
-      return i.reply({
-        ...eph,
-        ...startMenu(
-          token,
-          access(i, cfg).staff
-            ? 'https://discord.com/channels/' + cfg.guildId + '/' + cfg.notificationChannelId
-            : null,
-        ),
-      });
+      return i.reply({ ...eph, ...startMenu(token, access(i, cfg).staff) });
     }
-    if (i.isButton() && action === 'mine') {
+
+    if (i.isButton() && ['mine', 'inbox'].includes(action)) {
+      const staff = action === 'inbox';
+      if (staff) staffContext(i);
       ensure(/^\d{1,7}$/.test(key) && Number(key) % 5 === 0, 'Неверная страница.');
       const offset = Number(key);
-      const page = history(store.mine(i.guildId, i.user.id, offset), offset);
-      if (i.message?.components?.[0]?.components?.[0]?.customId === 'record:mine') return i.update(page);
+      const tickets = staff ? store.inbox(i.guildId, offset) : store.mine(i.guildId, i.user.id, offset);
+      const page = history(tickets, offset, staff);
+      if (
+        i.message?.flags?.has(MessageFlags.Ephemeral) &&
+        i.message.components?.[0]?.components?.[0]?.customId === 'record:' + action
+      )
+        return i.update(page);
       return i.reply({ ...eph, ...page });
+    }
+    if (
+      (i.isButton() && action === 'review') ||
+      (i.isStringSelectMenu() && i.customId === 'record:inbox')
+    ) {
+      staffContext(i);
+      const a = store.get(action === 'review' ? key : i.values[0]);
+      ensure(
+        a &&
+          a.guildId === i.guildId &&
+          a.channelId === i.channelId &&
+          a.messageId &&
+          (action !== 'review' || a.messageId === i.message?.id),
+        'Откройте актуальную карточку.',
+      );
+      const token = sessions.open(actor, {
+        stage: 'review',
+        kind: 'review:' + a.id,
+        id: a.id,
+        messageId: a.messageId,
+      });
+      return i.reply({ ...eph, ...privateRecord(a, token) });
     }
     if (i.isStringSelectMenu() && i.customId === 'record:mine') {
       const a = store.get(i.values[0]);
       ensure(a && a.guildId === i.guildId && a.userId === i.user.id, 'Обращение не найдено.');
-      return i.reply({ ...eph, ...fullRecord(a) });
+      return i.reply({ ...eph, ...privateRecord(a) });
+    }
+    if (i.isStringSelectMenu() && ['pages', 'personal'].includes(action)) {
+      ensure(i.message?.flags?.has(MessageFlags.Ephemeral), 'Откройте личную карточку.');
+      const staff = action === 'pages';
+      if (staff) staffContext(i);
+      const session = staff ? sessions.read(key, actor, 'review') : null;
+      const a = store.get(staff ? session.id : key);
+      const n = Number(i.values[0]);
+      ensure(
+        a &&
+          a.guildId === i.guildId &&
+          (staff
+            ? a.channelId === i.channelId && a.messageId === session.messageId
+            : a.userId === i.user.id) &&
+          Number.isInteger(n) &&
+          n >= 0 &&
+          n <= a.replies.length,
+        'Обращение не найдено.',
+      );
+      return i.update(privateRecord(a, staff ? key : null, n));
     }
     if (i.isStringSelectMenu() && action === 'category') {
       const s = sessions.read(key, actor, 'category');
@@ -234,7 +246,7 @@ export function createService(client, store, cfg) {
       let a;
       try {
         a = store.create(
-          { ...actor, channelId: cfg.notificationChannelId, request: i.id },
+          { ...actor, request: i.id },
           { ...draft, category: s.category, organization: s.organization },
         );
       } catch (err) {
@@ -258,32 +270,45 @@ export function createService(client, store, cfg) {
     }
     if (i.isButton() && ['take', 'reply', 'close'].includes(action)) {
       const ctx = staffContext(i);
-      authorize(store.get(key), ctx);
+      const s = sessions.read(key, actor, 'review');
+      ensure(i.message?.flags?.has(MessageFlags.Ephemeral), 'Откройте личную карточку.');
+      ctx.messageId = s.messageId;
+      authorize(store.get(s.id), ctx);
       if (action === 'reply') {
         const token = sessions.open(actor, {
           stage: 'answer',
           kind: 'reply',
-          id: key,
-          messageId: ctx.messageId,
+          id: s.id,
+          viewId: i.message.id,
+          messageId: s.messageId,
+          review: key,
         });
-        return i.showModal(answerModal(token, key));
+        return i.showModal(answerModal(token, s.id));
       }
-      await i.deferReply(eph);
-      return serial(key, async () => {
-        const a = store.transition(key, ctx, action);
+      await i.deferUpdate();
+      return serial(s.id, async () => {
+        const a = store.transition(s.id, ctx, action);
         const ok = await updateCard(a);
-        return i.editReply(
-          (action === 'take' ? 'Обращение закреплено за вами.' : 'Обращение закрыто.') +
-            (ok ? '' : ' Карточка обновится позже.'),
-        );
+        return i.editReply({
+          ...privateRecord(a, key),
+          content:
+            (action === 'take' ? 'Обращение закреплено за вами.' : 'Обращение закрыто.') +
+            (ok ? '' : ' Статус в канале обновится позже.'),
+        });
       });
     }
     if (i.isModalSubmit() && action === 'answer') {
-      const s = sessions.read(key, actor, 'answer');
       const ctx = staffContext(i);
-      ensure(s.messageId === ctx.messageId, 'Откройте ответ из актуальной карточки.');
+      const s = sessions.read(key, actor, 'answer');
+      ensure(
+        i.message?.flags?.has(MessageFlags.Ephemeral) && s.viewId === i.message.id,
+        'Откройте ответ из личной карточки.',
+      );
+      ctx.messageId = s.messageId;
+      const review = sessions.read(s.review, actor, 'review');
+      ensure(review.id === s.id && review.messageId === s.messageId, 'Карточка устарела.');
       sessions.drop(key);
-      await i.deferReply(eph);
+      await i.deferUpdate();
       return serial(s.id, async () => {
         const a = store.transition(s.id, ctx, 'answer', i.fields.getTextInputValue('answer'));
         const reply = a.replies.at(-1);
@@ -296,12 +321,14 @@ export function createService(client, store, cfg) {
         }
         store.save(a);
         const ok = await updateCard(a);
-        return i.editReply(
-          (reply.delivery === 'sent'
-            ? 'Ответ отправлен заявителю.'
-            : 'Личное сообщение не доставлено. Ответ сохранён в разделе «Мои обращения».') +
-            (ok ? '' : ' Карточка обновится позже.'),
-        );
+        return i.editReply({
+          ...privateRecord(a, s.review, a.replies.length),
+          content:
+            (reply.delivery === 'sent'
+              ? 'Ответ отправлен заявителю.'
+              : 'ЛС не доставлено. Ответ доступен заявителю в разделе «Мои обращения».') +
+            (ok ? '' : ' Статус в канале обновится позже.'),
+        });
       });
     }
     throw new InputError('Действие устарело. Откройте панель приёмной.');

@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderAppealCard, fullRecord, intakeModal } from '../src/appeals-card.mjs';
-import { validateConfig, checkChannel } from '../src/appeals-runtime.mjs';
-import { PermissionFlagsBits as P, ChannelType } from 'discord.js';
+import { renderAppealCard, privateRecord, intakeModal } from '../src/appeals-card.mjs';
+import { validateConfig } from '../src/appeals-runtime.mjs';
 
-test('длинное обращение укладывается в лимит карточки, полностью доступно в файле', () => {
+test('публичное уведомление не раскрывает личные сведения, полные тексты читаются без вложений', () => {
   const a = {
     id: 'MVD-1234567890AB',
     organization: 'fsvng',
@@ -20,21 +19,31 @@ test('длинное обращение укладывается в лимит �
     createdAt: 1,
     replies: [{ text: '~'.repeat(3500), at: 2, delivery: 'failed' }],
   };
-  const card = renderAppealCard(a),
-    items = card.components[0].components;
-  const content = items
-    .filter((c) => c.type === 10)
-    .map((c) => c.content)
-    .join('');
-  assert.ok(content.length <= 4000);
-  assert.ok(items.length <= 10);
-  assert.ok(!content.includes('@everyone'));
-  assert.deepEqual(card.allowedMentions.parse, []);
+  const roles = ['100000000000000001', '100000000000000002'];
+  const card = renderAppealCard(a, roles, true);
+  assert.equal(card.components[0].content, '<@&' + roles[0] + '>  <@&' + roles[1] + '>');
+  assert.deepEqual(card.allowedMentions.roles, roles);
+  assert.equal(renderAppealCard(a, roles).allowedMentions.roles, undefined);
+  for (const field of [
+    a.name,
+    a.passport,
+    a.evidence,
+    a.body,
+    a.userId,
+    a.replies[0].text,
+    '@everyone',
+    '.txt',
+  ])
+    assert.ok(!JSON.stringify(card).includes(field));
+  const view = privateRecord(a, 'secret');
+  assert.ok(view.embeds[0].description.includes(a.body));
+  assert.ok(privateRecord(a, null, 1).embeds[0].description.includes(a.replies[0].text));
+  assert.ok(!view.files && !card.files);
   assert.deepEqual(
-    items.at(-1).components.map((b) => b.label),
+    view.components.at(-1).components.map((b) => b.label),
     ['Взять на рассмотрение', 'Ответить', 'Закрыть'],
   );
-  assert.ok(fullRecord(a).files[0].attachment.toString().includes(a.body));
+  assert.equal(privateRecord(a).components.length, 1);
 });
 test('в форме пять полей, ID ввести нельзя, доказательства обязательны', () => {
   const fields = intakeModal('key', { organization: 'uvd' })
@@ -47,25 +56,9 @@ test('в форме пять полей, ID ввести нельзя, дока�
   assert.equal(fields[3].required, true);
   assert.equal(fields[4].required, false);
 });
-test('публичный канал, лишнее разрешение и роль everyone блокируются', () => {
-  const cfg = {
-    guildId: '100000000000000001',
-    notificationChannelId: '100000000000000002',
-    reviewerRoleId: null,
-  };
+test('роль everyone и неверные ID каналов не допускаются', () => {
+  const cfg = { guildId: '100000000000000001', panelChannelId: null };
   const bot = '100000000000000003';
-  assert.throws(() => validateConfig({ ...cfg, reviewerRoleId: cfg.guildId }, bot));
-  const cache = new Map();
-  const c = {
-    type: ChannelType.GuildText,
-    guildId: cfg.guildId,
-    id: cfg.notificationChannelId,
-    permissionsFor: () => ({ has: () => true }),
-    permissionOverwrites: { cache },
-  };
-  assert.throws(() => checkChannel(c, cfg, bot));
-  cache.set(cfg.guildId, { id: cfg.guildId, deny: new Set([P.ViewChannel]), allow: new Set() });
-  assert.equal(checkChannel(c, cfg, bot), c);
-  cache.set('outsider', { id: 'outsider', allow: new Set([P.ViewChannel]) });
-  assert.throws(() => checkChannel(c, cfg, bot));
+  assert.throws(() => validateConfig({ ...cfg, ministerRoleId: cfg.guildId }, bot));
+  assert.throws(() => validateConfig({ ...cfg, panelChannelId: 'fake' }, bot));
 });

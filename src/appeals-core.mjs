@@ -203,6 +203,23 @@ export class AppealStore {
       .all(guild, user, offset)
       .map((row) => JSON.parse(row.data));
   }
+
+  inbox(guild, offset = 0) {
+    return this.db
+      .prepare(
+        "SELECT data FROM tickets WHERE guild=? AND json_extract(data,'$.messageId') IS NOT NULL ORDER BY (status='closed'),created DESC LIMIT 6 OFFSET ?",
+      )
+      .all(guild, offset)
+      .map((row) => JSON.parse(row.data));
+  }
+  moveToPanel(guild, channel) {
+    // Повторный запуск не меняет уже перенесённые дела.
+    this.db
+      .prepare(
+        "UPDATE tickets SET data=json_set(data,'$.channelId',?,'$.messageId',NULL,'$.migrated',1),dirty=1 WHERE guild=? AND json_extract(data,'$.channelId')!=?",
+      )
+      .run(channel, guild, channel);
+  }
   pending(guild) {
     return this.db
       .prepare('SELECT id FROM tickets WHERE guild=? AND dirty>0 ORDER BY dirty,created LIMIT 20')

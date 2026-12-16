@@ -28,9 +28,7 @@ export async function intakeChannel(guild, store, cfg) {
   let ch = known && channels.get(known);
   if (cfg.panelChannelId) ensure(ch, 'Выбранный канал приёмной не найден.');
   if (!ch) {
-    const matches = channels.filter(
-      (c) => c?.type === ChannelType.GuildText && c.name === name && c.id !== cfg.notificationChannelId,
-    );
+    const matches = channels.filter((c) => c?.type === ChannelType.GuildText && c.name === name);
     ensure(matches.size < 2, 'Уточните ID канала приёмной в panelChannelId.');
     ch =
       matches.first() ??
@@ -42,15 +40,13 @@ export async function intakeChannel(guild, store, cfg) {
       }));
   }
   ensure(
-    ch.guildId === cfg.guildId &&
-      ch.type === ChannelType.GuildText &&
-      ch.id !== cfg.notificationChannelId,
-    'Для приёмной нужен отдельный текстовый канал.',
+    ch.guildId === cfg.guildId && ch.type === ChannelType.GuildText,
+    'Для приёмной нужен текстовый канал.',
   );
   ensure(
     ch
       .permissionsFor(guild.members.me)
-      ?.has([P.ViewChannel, P.ReadMessageHistory, P.SendMessages, P.AttachFiles]),
+      ?.has([P.ViewChannel, P.ReadMessageHistory, P.SendMessages, P.AttachFiles, P.EmbedLinks]),
     'Проверьте права бота в открытой приёмной.',
   );
   return ch;

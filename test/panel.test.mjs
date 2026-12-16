@@ -13,10 +13,7 @@ test('одна публичная кнопка, служебный перехо�
   assert.deepEqual(roles('minister'), { admin: true, staff: true });
   assert.deepEqual(roles('deputy'), { admin: false, staff: true });
   assert.equal(startMenu('test').components[1].components.length, 1);
-  assert.equal(
-    startMenu('test', 'https://discord.com/channels/1/2').components[1].components[1].label,
-    'Рассмотреть обращения',
-  );
+  assert.equal(startMenu('test', true).components[1].components[1].label, 'Рассмотреть обращения');
   assert.deepEqual(
     panelContent()
       .components[0].components.at(-1)
