@@ -1,10 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ChannelType, PermissionFlagsBits as P, ApplicationCommandType } from 'discord.js';
-import { ensure } from './appeals-core.mjs';
+import { ensure, snowflake } from './appeals-core.mjs';
 import { panelButton, panelContent } from './appeals-card.mjs';
 
-const name = 'обращения-в-мвд';
 const oldCommands = new Set(['обращение', 'мои', 'дело']);
 export async function removeOldCommands(guild) {
   for (const command of (await guild.commands.fetch()).values()) {
@@ -23,23 +22,10 @@ function isPanel(m, botId) {
   );
 }
 
-export async function intakeChannel(guild, store, cfg) {
-  const known = cfg.panelChannelId ?? store.panel(guild.id)?.channel;
-  const channels = await guild.channels.fetch();
-  let ch = known && channels.get(known);
-  if (cfg.panelChannelId) ensure(ch, 'Выбранный канал приёмной не найден.');
-  if (!ch) {
-    const matches = channels.filter((c) => c?.type === ChannelType.GuildText && c.name === name);
-    ensure(matches.size < 2, 'Уточните ID канала приёмной в panelChannelId.');
-    ch =
-      matches.first() ??
-      (await guild.channels.create({
-        name,
-        type: ChannelType.GuildText,
-        topic:
-          'Электронная приёмная МВД • Нажмите «Подать обращение». Не публикуйте личные данные в чате.',
-      }));
-  }
+export async function intakeChannel(guild, cfg) {
+  ensure(snowflake(cfg.panelChannelId), 'Укажите ID канала в panelChannelId.');
+  const ch = await guild.channels.fetch(cfg.panelChannelId, { force: true });
+  ensure(ch?.id === cfg.panelChannelId, 'Выбранный канал приёмной не найден.');
   ensure(
     ch.guildId === cfg.guildId && ch.type === ChannelType.GuildText,
     'Для приёмной нужен текстовый канал.',

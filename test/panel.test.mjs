@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access } from '../src/appeals-runtime.mjs';
-import { syncPanel, watchPanel } from '../src/panel.mjs';
+import { ChannelType, PermissionFlagsBits as P } from 'discord.js';
+import { intakeChannel, syncPanel, watchPanel } from '../src/panel.mjs';
 import { panelContent, panelButton, startMenu, organizationMenu } from '../src/appeals-card.mjs';
 import { AppealStore } from '../src/appeals-core.mjs';
 
@@ -122,4 +123,37 @@ test('первая ошибка загрузки панели передаётс
   t.after(() => panel.stop());
   await assert.rejects(panel.refresh(true), /offline/);
   assert.ok(!store.panel('guild'));
+});
+
+test('бот запрашивает только указанный канал по ID, без поиска по имени и создания', async () => {
+  const cfg = { guildId: '100000000000000001', panelChannelId: '100000000000000002' };
+  const channel = {
+    id: cfg.panelChannelId,
+    name: 'любое-название',
+    guildId: cfg.guildId,
+    type: ChannelType.GuildText,
+    permissionsFor: () => ({ has: (permissions) => !permissions.includes(P.ManageChannels) }),
+  };
+  const calls = [];
+  const guild = {
+    id: cfg.guildId,
+    members: { me: {} },
+    channels: {
+      fetch: async (id) => {
+        calls.push(id);
+        return channel;
+      },
+      create: assert.fail,
+    },
+  };
+  await assert.rejects(intakeChannel(guild, { ...cfg, panelChannelId: null }), /panelChannelId/);
+  assert.deepEqual(calls, []);
+  assert.equal(await intakeChannel(guild, cfg), channel);
+  assert.deepEqual(calls, [cfg.panelChannelId]);
+  guild.channels.fetch = async () => null;
+  await assert.rejects(intakeChannel(guild, cfg), /не найден/);
+  guild.channels.fetch = async () => ({ ...channel, guildId: '100000000000000005' });
+  await assert.rejects(intakeChannel(guild, cfg), /текстовый канал/);
+  guild.channels.fetch = async () => ({ ...channel, type: ChannelType.GuildVoice });
+  await assert.rejects(intakeChannel(guild, cfg), /текстовый канал/);
 });

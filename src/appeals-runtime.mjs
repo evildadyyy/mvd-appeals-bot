@@ -35,9 +35,9 @@ export function access(i, cfg) {
   return { admin: minister || fallback, staff: fallback || reviewRoles(cfg).some(has) };
 }
 export function validateConfig(cfg, appId) {
+  ensure(snowflake(cfg.panelChannelId), 'Укажите ID существующего канала строкой в panelChannelId.');
   ensure(
     [cfg.guildId, appId].every(snowflake) &&
-      (cfg.panelChannelId == null || snowflake(cfg.panelChannelId)) &&
       reviewRoles(cfg).every((id) => snowflake(id) && id !== cfg.guildId) &&
       new Set(reviewRoles(cfg)).size === reviewRoles(cfg).length,
     'Проверьте ID приложения, сервера, канала и роли.',
@@ -61,11 +61,11 @@ export function createService(client, store, cfg) {
   const locks = new Map();
   const channel = async () => {
     const panel = store.panel(cfg.guildId);
-    ensure(panel, 'Приёмная ещё не настроена.');
-    const target = await client.channels.fetch(panel.channel);
+    ensure(panel && panel.channel === cfg.panelChannelId, 'Приёмная ещё не настроена.');
+    const target = await client.channels.fetch(cfg.panelChannelId);
     ensure(
       target?.guildId === cfg.guildId &&
-        target.id === panel.channel &&
+        target.id === cfg.panelChannelId &&
         target.type === ChannelType.GuildText,
       'Проверьте канал приёмной.',
     );
@@ -164,7 +164,10 @@ export function createService(client, store, cfg) {
     const actor = { userId: i.user.id, guildId: i.guildId, channelId: i.channelId };
 
     const panel = store.panel(cfg.guildId);
-    ensure(panel && panel.channel === i.channelId, 'Откройте действующий канал приёмной.');
+    ensure(
+      panel && panel.channel === cfg.panelChannelId && i.channelId === cfg.panelChannelId,
+      'Откройте действующий канал приёмной.',
+    );
     const [action, key, option] = i.customId.split(':');
     if (i.isButton() && [panelButton, 'intake:personal'].includes(i.customId)) {
       const personal = i.customId === 'intake:personal';

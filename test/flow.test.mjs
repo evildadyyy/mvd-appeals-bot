@@ -339,3 +339,13 @@ test('истёкшее нажатие не меняет экран, подста
   const receipt = await act(modal.custom_id, { fields: form });
   assert.ok(receipt.embeds[0].author.name.includes('УВД по ЦАО'));
 });
+
+test('старая привязка в базе не подменяет канал из конфигурации', async (t) => {
+  const { db, service, act, records } = fixture(t);
+  const stale = '100000000000000099';
+  db.savePanel(guildId, stale, msg);
+  await assert.rejects(service.channel(), /не настроена/);
+  const attempt = await act('intake:start', { messageId: msg, channelOverride: stale });
+  assert.match(attempt.content, /действующий канал/);
+  assert.equal(records.sent.length, 0);
+});

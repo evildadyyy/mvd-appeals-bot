@@ -58,10 +58,13 @@ test('в форме пять полей, ID ввести нельзя, дока�
   assert.equal(fields[4].required, false);
 });
 test('роль everyone и неверные ID каналов не допускаются', () => {
-  const cfg = { guildId: '100000000000000001', panelChannelId: null };
+  const cfg = { guildId: '100000000000000001', panelChannelId: '100000000000000002' };
   const bot = '100000000000000003';
   assert.throws(() => validateConfig({ ...cfg, ministerRoleId: cfg.guildId }, bot));
-  assert.throws(() => validateConfig({ ...cfg, panelChannelId: 'fake' }, bot));
+  assert.doesNotThrow(() => validateConfig(cfg, bot));
+  for (const panelChannelId of [null, undefined, '', 'fake', 123]) {
+    assert.throws(() => validateConfig({ ...cfg, panelChannelId }, bot), /panelChannelId/);
+  }
 });
 
 test('в каждой категории своя подсказка для всех трёх ведомств', () => {

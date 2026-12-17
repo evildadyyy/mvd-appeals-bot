@@ -42,7 +42,7 @@ async function main() {
     state.loading = true;
     try {
       await removeOldCommands(guild).catch((err) => logError('Удаление старых команд', err));
-      const ch = await intakeChannel(guild, state.db, server);
+      const ch = await intakeChannel(guild, server);
       clearInterval(state.timer);
       state.panel?.stop();
       state.panel = watchPanel(ch, state.db, client.user.id, (e) => logError('Панель', e));
